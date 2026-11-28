@@ -267,51 +267,44 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 
 			// Atts.
 			// phpcs:disable WordPress.Security.NonceVerification
+			$this->the_order  = null;
 			$atts['excl_tax'] = ( 'yes' === $atts['excl_tax'] );
+			$from_query       = false;
+			$atts['order_id'] = absint( $atts['order_id'] );
 			if ( 0 === $atts['order_id'] ) {
-				$atts['order_id'] = ( isset( $_GET['order_id'] ) ) ? sanitize_text_field( wp_unslash( $_GET['order_id'] ) ) : get_the_ID();
+				if ( isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ) {
+					$atts['order_id'] = absint( wp_unslash( $_GET['order_id'] ) );
+					$from_query       = true;
+				} else {
+					$atts['order_id'] = absint( get_the_ID() );
+				}
 			}
 			if ( 0 === $atts['order_id'] ) {
-				$atts['order_id'] = ( isset( $_GET['pdf_invoice'] ) ) ? sanitize_text_field( wp_unslash( $_GET['pdf_invoice'] ) ) : 0;
+				if ( isset( $_GET['pdf_invoice'] ) && is_scalar( $_GET['pdf_invoice'] ) ) {
+					$atts['order_id'] = absint( wp_unslash( $_GET['pdf_invoice'] ) );
+					$from_query       = true;
+				} else {
+					$atts['order_id'] = 0;
+				}
 				// PDF Invoices V1 compatibility.
 			}
 			// phpcs:enable WordPress.Security.NonceVerification
-			if ( 0 === $atts['order_id'] ) {
+			if ( $atts['order_id'] <= 0 ) {
 				return false;
 			}
 
-			if ( 'yes' !== wcj_get_option( 'wcj_general_shortcodes_display_order_shortcodes_forcefully' ) ) {
-				// phpcs:ignore WordPress.WP.Capabilities.Unknown -- WooCommerce registers this commerce capability; retain least-privilege access.
-				if ( ! current_user_can( 'manage_woocommerce' ) ) {
-					$order = wc_get_order( $atts['order_id'] );
-					if ( isset( $order ) && ! empty( $order ) ) { // Verify that Order exists.
-
-						if ( ! empty( $order->get_user_id() ) && 0 !== $order->get_user_id() && '0' !== $order->get_user_id() ) { // Verify that UserId exists.
-							if ( $order->get_user_id() !== get_current_user_id() ) { // Compare UserId.
-								return false;
-							}
-						} elseif ( ! empty( $order->get_customer_ip_address() ) && function_exists( 'wcj_get_the_ip' ) ) { // Verify that IP exists.
-							if ( $order->get_customer_ip_address() !== wcj_get_the_ip() ) { // Compare IP.
-								return false;
-							}
-						} else {
-							return false;
-						}
-					} else {
-						return false;
-					}
-				}
-			}
 			// Class properties.
 			if ( true === wcj_is_hpos_enabled() ) {
-				$this->the_order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
+				$order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
 			} else {
-				$this->the_order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
+				$order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
 			}
 
-			if ( ! $this->the_order || false === $this->the_order ) {
+			if ( ! $order || ! is_a( $order, 'WC_Order' ) || ! wcj_current_user_can_access_order( $order, ! $from_query ) ) {
+				$this->the_order = null;
 				return false;
 			}
+			$this->the_order = $order;
 
 			return $atts;
 		}

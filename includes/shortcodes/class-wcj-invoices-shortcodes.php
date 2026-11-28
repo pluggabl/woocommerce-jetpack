@@ -66,15 +66,18 @@ if ( ! class_exists( 'WCJ_Invoices_Shortcodes' ) ) :
 		public function init_atts( $atts ) {
 			// Atts.
 			// phpcs:disable WordPress.Security.NonceVerification
-			if ( 0 === $atts['order_id'] ) {
-				$atts['order_id'] = ( isset( $_GET['order_id'] ) ) ? sanitize_text_field(
-					wp_unslash(
-						$_GET['order_id']
-					)
-				) : get_the_ID();
-				if ( 0 === $atts['order_id'] ) {
-					return false;
+			$from_query = false;
+			if ( 0 === absint( $atts['order_id'] ) ) {
+				if ( isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ) {
+					$atts['order_id'] = absint( wp_unslash( $_GET['order_id'] ) );
+					$from_query       = true;
+				} else {
+					$atts['order_id'] = absint( get_the_ID() );
 				}
+			}
+			$atts['order_id'] = absint( wcj_sanitize_input_attribute_values( $atts['order_id'] ) );
+			if ( $atts['order_id'] <= 0 ) {
+				return false;
 			}
 			if ( true === wcj_is_hpos_enabled() ) {
 				if ( 'shop_order' !== OrderUtil::get_order_type( $atts['order_id'] ) ) {
@@ -83,9 +86,12 @@ if ( ! class_exists( 'WCJ_Invoices_Shortcodes' ) ) :
 			} elseif ( 'shop_order' !== get_post_type( $atts['order_id'] ) ) {
 					return false;
 			}
+			$order = wcj_get_order( $atts['order_id'] );
+			if ( ! $order || ! wcj_current_user_can_access_order( $order, ! $from_query ) ) {
+				return false;
+			}
 			// phpcs:enable WordPress.Security.NonceVerification
 
-			$atts['order_id']     = wcj_sanitize_input_attribute_values( $atts['order_id'] );
 			$atts['date_format']  = wcj_sanitize_input_attribute_values( $atts['date_format'], 'date_format' );
 			$atts['days']         = wcj_sanitize_input_attribute_values( $atts['days'] );
 			$atts['invoice_type'] = wcj_sanitize_input_attribute_values( $atts['invoice_type'] );
