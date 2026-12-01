@@ -290,7 +290,7 @@
                 <button type="button" class="wcj-v10-btn" data-action="toggle-elite-sample">
                   ${sampleThird ? 'Hide 3rd Currency Sample' : 'Preview 3rd Currency (GBP)'}
                 </button>
-                <a class="wcj-v10-nav-link" href="${esc(upgradeUrl + '?utm_source=booster_free&utm_medium=editor&utm_campaign=multicurrency')}" target="_blank" rel="noopener">Upgrade to Booster Plus &#8599;</a>
+                <a class="wcj-v10-nav-link" href="${esc(upgradeUrl + '?utm_source=booster_free&utm_medium=editor&utm_campaign=multicurrency')}" target="_blank" rel="noopener">Explore Elite &#8599;</a>
               </div>
             </div>`
           : ''}

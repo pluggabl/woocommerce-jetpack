@@ -211,7 +211,7 @@
                 <button type="button" class="wcj-v10-btn" data-action="toggle-elite-sample">
                   ${sampleBase ? 'Hide Base-Country Sample' : 'Preview Domestic VAT Kept'}
                 </button>
-                <a class="wcj-v10-nav-link" href="${esc(upgradeUrl + '?utm_source=booster_free&utm_medium=editor&utm_campaign=eu_vat_number')}" target="_blank" rel="noopener">Upgrade to Booster Plus &#8599;</a>
+                <a class="wcj-v10-nav-link" href="${esc(upgradeUrl + '?utm_source=booster_free&utm_medium=editor&utm_campaign=eu_vat_number')}" target="_blank" rel="noopener">Explore Elite &#8599;</a>
               </div>
             </div>`}
         <details class="wcj-v10-more-rules">

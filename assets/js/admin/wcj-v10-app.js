@@ -696,6 +696,16 @@
   // =========================================================================
   // RENDERING
   // =========================================================================
+  function getGuidedDocsHref(editorSlug) {
+    const edition = cfg.edition || 'free';
+    const slugMap = cfg.editorDocsSlugs || {};
+    if (editorSlug && slugMap[editorSlug]) {
+      return 'https://booster.io/docs/' + encodeURIComponent(slugMap[editorSlug]) + '/?utm_source=' + encodeURIComponent('booster_' + edition) + '&utm_medium=guided_editor&utm_campaign=' + encodeURIComponent(editorSlug) + '#booster-v10-guided';
+    }
+    const base = cfg.guidedDocsUrl || 'https://booster.io/docs/woocommerce-guided-view/';
+    return base + '?utm_source=' + encodeURIComponent('booster_' + edition) + '&utm_medium=v10_header&utm_campaign=guided_view';
+  }
+
   function renderTopBar() {
     const isHome = state.view === 'catalog' && state.catalogTab === 'active';
     const isAll = state.view === 'catalog' && state.catalogTab === 'all';
@@ -710,6 +720,7 @@
           <button type="button" class="wcj-v10-nav-btn ${isAll ? 'is-active' : ''}" data-nav="all">All Modules</button>
           <a class="wcj-v10-nav-link" href="${esc(cfg.generalUrl)}">General Settings</a>
           <a class="wcj-v10-nav-link" href="${esc(cfg.toolsUrl)}">Tools</a>
+          <a class="wcj-v10-nav-link" href="${esc(getGuidedDocsHref(''))}" target="_blank" rel="noopener">Docs &#8599;</a>
           <a class="wcj-v10-mode-pill" data-classic-switch="1" href="${esc(getClassicToggleHref())}">
             &#8644; Classic View
           </a>
@@ -945,6 +956,7 @@
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;">
               <span class="wcj-v10-badge ${isOn ? 'is-on' : ''}">${isOn ? 'Live: Active' : 'Live: Off'}</span>
               ${classicLinks}
+              <a class="wcj-v10-nav-link" href="${esc(getGuidedDocsHref(state.editorSlug))}" target="_blank" rel="noopener">Setup Guide &#8599;</a>
             </div>
           </div>
         </div>
