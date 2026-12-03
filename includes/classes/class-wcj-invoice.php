@@ -134,7 +134,24 @@ if ( ! class_exists( 'WCJ_Invoice' ) ) :
 		 * @version 3.5.0
 		 */
 		public function get_file_name() {
-			$_file_name = sanitize_file_name( do_shortcode( wcj_get_option( 'wcj_invoicing_' . $this->invoice_type . '_file_name', '' ) ) );
+			// phpcs:ignore WordPress.Security.NonceVerification
+			$has_prev_order_id = array_key_exists( 'order_id', $_GET );
+			// phpcs:ignore WordPress.Security.NonceVerification
+			$prev_order_id     = $has_prev_order_id ? $_GET['order_id'] : null;
+			$_GET['order_id']      = $this->order_id;
+			$pushed_internal_order = wcj_internal_order_render_context( 'push', $this->order_id );
+			try {
+				$_file_name = sanitize_file_name( do_shortcode( wcj_get_option( 'wcj_invoicing_' . $this->invoice_type . '_file_name', '' ) ) );
+			} finally {
+				if ( $pushed_internal_order ) {
+					wcj_internal_order_render_context( 'pop' );
+				}
+				if ( $has_prev_order_id ) {
+					$_GET['order_id'] = $prev_order_id;
+				} else {
+					unset( $_GET['order_id'] );
+				}
+			}
 			if ( '' === $_file_name ) {
 				$_file_name = $this->invoice_type . '-' . $this->order_id;
 			}

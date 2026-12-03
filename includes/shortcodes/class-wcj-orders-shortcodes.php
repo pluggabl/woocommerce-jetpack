@@ -216,7 +216,7 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 			$atts['name']                        = wcj_sanitize_input_attribute_values( $atts['name'] );
 			$atts['key']                         = wcj_sanitize_input_attribute_values( $atts['key'] );
 			$atts['days']                        = wcj_sanitize_input_attribute_values( $atts['days'] );
-			$atts['date_format']                 = wcj_sanitize_input_attribute_values( $atts['date_format'], 'restrict_quotes' );
+			$atts['date_format']                 = wcj_sanitize_input_attribute_values( $atts['date_format'], 'date_format' );
 			$atts['function_name']               = wcj_sanitize_input_attribute_values( $atts['function_name'] );
 			$atts['field']                       = wcj_sanitize_input_attribute_values( $atts['field'] );
 			$atts['item_number']                 = wcj_sanitize_input_attribute_values( $atts['item_number'] );
@@ -243,7 +243,7 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 			$atts['tax_label_spaces']            = wcj_sanitize_input_attribute_values( $atts['tax_label_spaces'] );
 			$atts['show_label']                  = wcj_sanitize_input_attribute_values( $atts['show_label'] );
 			$atts['code']                        = wcj_sanitize_input_attribute_values( $atts['code'], 'restrict_quotes' );
-			$atts['time_format']                 = wcj_sanitize_input_attribute_values( $atts['time_format'], 'restrict_quotes' );
+			$atts['time_format']                 = wcj_sanitize_input_attribute_values( $atts['time_format'], 'date_format' );
 			$atts['display_refunded']            = wcj_sanitize_input_attribute_values( $atts['display_refunded'] );
 			$atts['whole']                       = wcj_sanitize_input_attribute_values( $atts['whole'] );
 			$atts['use_currency_symbol']         = wcj_sanitize_input_attribute_values( $atts['use_currency_symbol'] );
@@ -267,51 +267,44 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 
 			// Atts.
 			// phpcs:disable WordPress.Security.NonceVerification
+			$this->the_order  = null;
 			$atts['excl_tax'] = ( 'yes' === $atts['excl_tax'] );
+			$from_query       = false;
+			$atts['order_id'] = absint( $atts['order_id'] );
 			if ( 0 === $atts['order_id'] ) {
-				$atts['order_id'] = ( isset( $_GET['order_id'] ) ) ? sanitize_text_field( wp_unslash( $_GET['order_id'] ) ) : get_the_ID();
+				if ( isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ) {
+					$atts['order_id'] = absint( wp_unslash( $_GET['order_id'] ) );
+					$from_query       = true;
+				} else {
+					$atts['order_id'] = absint( get_the_ID() );
+				}
 			}
 			if ( 0 === $atts['order_id'] ) {
-				$atts['order_id'] = ( isset( $_GET['pdf_invoice'] ) ) ? sanitize_text_field( wp_unslash( $_GET['pdf_invoice'] ) ) : 0;
+				if ( isset( $_GET['pdf_invoice'] ) && is_scalar( $_GET['pdf_invoice'] ) ) {
+					$atts['order_id'] = absint( wp_unslash( $_GET['pdf_invoice'] ) );
+					$from_query       = true;
+				} else {
+					$atts['order_id'] = 0;
+				}
 				// PDF Invoices V1 compatibility.
 			}
 			// phpcs:enable WordPress.Security.NonceVerification
-			if ( 0 === $atts['order_id'] ) {
+			if ( $atts['order_id'] <= 0 ) {
 				return false;
 			}
 
-			if ( 'yes' !== wcj_get_option( 'wcj_general_shortcodes_display_order_shortcodes_forcefully' ) ) {
-				// phpcs:ignore WordPress.WP.Capabilities.Unknown -- WooCommerce registers this commerce capability; retain least-privilege access.
-				if ( ! current_user_can( 'manage_woocommerce' ) ) {
-					$order = wc_get_order( $atts['order_id'] );
-					if ( isset( $order ) && ! empty( $order ) ) { // Verify that Order exists.
-
-						if ( ! empty( $order->get_user_id() ) && 0 !== $order->get_user_id() && '0' !== $order->get_user_id() ) { // Verify that UserId exists.
-							if ( $order->get_user_id() !== get_current_user_id() ) { // Compare UserId.
-								return false;
-							}
-						} elseif ( ! empty( $order->get_customer_ip_address() ) && function_exists( 'wcj_get_the_ip' ) ) { // Verify that IP exists.
-							if ( $order->get_customer_ip_address() !== wcj_get_the_ip() ) { // Compare IP.
-								return false;
-							}
-						} else {
-							return false;
-						}
-					} else {
-						return false;
-					}
-				}
-			}
 			// Class properties.
 			if ( true === wcj_is_hpos_enabled() ) {
-				$this->the_order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
+				$order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
 			} else {
-				$this->the_order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
+				$order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
 			}
 
-			if ( ! $this->the_order || false === $this->the_order ) {
+			if ( ! $order || ! is_a( $order, 'WC_Order' ) || ! wcj_current_user_can_access_order( $order, ! $from_query ) ) {
+				$this->the_order = null;
 				return false;
 			}
+			$this->the_order = $order;
 
 			return $atts;
 		}
@@ -1322,7 +1315,7 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 		 * @param array $atts The user defined shortcode attributes.
 		 */
 		public function wcj_order_date( $atts ) {
-			return date_i18n( $atts['date_format'], strtotime( wcj_get_order_date( $this->the_order ) ) + $atts['days'] * 24 * 60 * 60 );
+			return esc_html( date_i18n( $atts['date_format'], strtotime( wcj_get_order_date( $this->the_order ) ) + $atts['days'] * 24 * 60 * 60 ) );
 		}
 
 		/**
@@ -1333,7 +1326,7 @@ if ( ! class_exists( 'WCJ_Orders_Shortcodes' ) ) :
 		 */
 		public function wcj_order_time( $atts ) {
 			$order_date = wcj_get_order_date( $this->the_order )->format( 'Y-m-d H:i:s' );
-			return wcj_pretty_utc_date( $order_date, $atts['time_format'] );
+			return esc_html( wcj_pretty_utc_date( $order_date, $atts['time_format'] ) );
 		}
 
 		/**

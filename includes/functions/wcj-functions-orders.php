@@ -355,3 +355,101 @@ if ( ! function_exists( 'wcj_get_order' ) ) {
 		}
 	}
 }
+
+if ( ! function_exists( 'wcj_internal_order_render_context' ) ) {
+	/**
+	 * Tracks trusted internal server-side order rendering contexts (e.g. PDF invoices and Booster emails).
+	 *
+	 * @version 10.1.0
+	 * @since   10.1.0
+	 *
+	 * @param string $action   Context stack action: 'push', 'pop', or 'has'.
+	 * @param int    $order_id Order ID associated with the trusted render pass.
+	 *
+	 * @return bool
+	 */
+	function wcj_internal_order_render_context( $action, $order_id = 0 ) {
+		static $stack = array();
+		$order_id     = absint( $order_id );
+
+		if ( 'push' === $action ) {
+			if ( $order_id > 0 ) {
+				$stack[] = $order_id;
+				return true;
+			}
+			return false;
+		}
+
+		if ( 'pop' === $action ) {
+			if ( ! empty( $stack ) ) {
+				array_pop( $stack );
+				return true;
+			}
+			return false;
+		}
+
+		if ( 'has' === $action ) {
+			return ( $order_id > 0 && in_array( $order_id, $stack, true ) );
+		}
+
+		return false;
+	}
+}
+
+if ( ! function_exists( 'wcj_current_user_can_access_order' ) ) {
+	/**
+	 * Checks whether the current request/user is authorized to view order details via Booster shortcodes.
+	 *
+	 * @version 10.1.0
+	 * @since   10.1.0
+	 *
+	 * @param WC_Order|int $order          Order object or order ID.
+	 * @param bool         $allow_forceful Whether to honor the forceful display override option.
+	 *
+	 * @return bool
+	 */
+	function wcj_current_user_can_access_order( $order, $allow_forceful = true ) {
+		if ( ! is_a( $order, 'WC_Order' ) ) {
+			$order = wcj_get_order( absint( $order ) );
+		}
+		if ( ! $order || ! is_a( $order, 'WC_Order' ) ) {
+			return false;
+		}
+
+		$order_id = absint( $order->get_id() );
+		if ( $order_id <= 0 ) {
+			return false;
+		}
+
+		if ( wcj_internal_order_render_context( 'has', $order_id ) ) {
+			return true;
+		}
+
+		if ( $allow_forceful && 'yes' === wcj_get_option( 'wcj_general_shortcodes_display_order_shortcodes_forcefully' ) ) {
+			return true;
+		}
+
+		// phpcs:ignore WordPress.WP.Capabilities.Unknown -- WooCommerce registers this commerce capability; retain least-privilege access.
+		if ( current_user_can( 'manage_woocommerce' ) ) {
+			return true;
+		}
+
+		$order_user_id = absint( $order->get_user_id() );
+		if ( $order_user_id > 0 ) {
+			return ( is_user_logged_in() && absint( get_current_user_id() ) === $order_user_id );
+		}
+
+		// Guest order: require a valid WooCommerce order key (never trust spoofable or shared client IPs).
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public WooCommerce thank-you/order-received URLs carry an unguessable order key.
+		if ( isset( $_GET['key'] ) && is_string( $_GET['key'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$provided_key = sanitize_text_field( wp_unslash( $_GET['key'] ) );
+			$order_key    = (string) $order->get_order_key();
+			if ( '' !== $order_key && '' !== $provided_key && hash_equals( $order_key, $provided_key ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+}
