@@ -79,6 +79,7 @@ if ( ! function_exists( 'wcj_get_currency_exchange_rate_servers' ) ) {
 				'tcmb'                 => __( 'TCMB', 'woocommerce-jetpack' ),
 				'coinbase'             => __( 'Coinbase', 'woocommerce-jetpack' ),
 				'coinmarketcap'        => __( 'CoinMarketCap', 'woocommerce-jetpack' ),
+				'allratestoday'        => __( 'AllRatesToday', 'woocommerce-jetpack' ),
 			)
 		);
 	}
@@ -172,6 +173,9 @@ if ( ! function_exists( 'wcj_get_exchange_rate' ) ) {
 			case 'currencyconverterapi':
 				$return = wcj_currencyconverterapi_get_exchange_rate( $currency_from, $currency_to );
 				break;
+			case 'allratestoday':
+				$return = wcj_allratestoday_get_exchange_rate( $currency_from, $currency_to );
+				break;
 			default: // 'ecb':
 				$return = wcj_ecb_get_exchange_rate( $currency_from, $currency_to );
 				break;
@@ -227,6 +231,50 @@ if ( ! function_exists( 'wcj_currencyconverterapi_get_exchange_rate' ) ) {
 		$response = wcj_get_currency_exchange_rates_url_response( $url );
 		if ( $response ) {
 			return ( ! empty( $response->{$pair}->val ) ? $response->{$pair}->val : false );
+		}
+		return false;
+	}
+}
+
+if ( ! function_exists( 'wcj_allratestoday_get_exchange_rate' ) ) {
+	/**
+	 * Wcj_allratestoday_get_exchange_rate.
+	 *
+	 * @link    https://allratestoday.com
+	 * @param   string | int $currency_from defines the currency_from.
+	 * @param   string | int $currency_to defines the currency_to.
+	 */
+	function wcj_allratestoday_get_exchange_rate( $currency_from, $currency_to ) {
+		$api_key = wcj_get_option( 'wcj_currency_exchange_api_key_allratestoday' );
+		if ( empty( $api_key ) ) {
+			return false;
+		}
+		$url      = add_query_arg(
+			array(
+				'source' => $currency_from,
+				'target' => $currency_to,
+			),
+			'https://allratestoday.com/api/v1/rates'
+		);
+		$response = wp_remote_get(
+			$url,
+			array(
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $api_key,
+					'Accept'        => 'application/json',
+				),
+			)
+		);
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+			return false;
+		}
+		$rates = json_decode( wp_remote_retrieve_body( $response ) );
+		if ( is_array( $rates ) ) {
+			foreach ( $rates as $rate ) {
+				if ( isset( $rate->source, $rate->target, $rate->rate ) && $currency_from === $rate->source && $currency_to === $rate->target ) {
+					return $rate->rate;
+				}
+			}
 		}
 		return false;
 	}
