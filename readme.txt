@@ -5,7 +5,7 @@ Tags: woocommerce, abandoned cart, cart recovery, swatches, woocommerce pdf invo
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.3
-Stable tag: 9.0.0
+Stable tag: 10.1.0
 License: GNU General Public License v3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -456,7 +456,7 @@ On Booster admin pages, WooCommerce managers may see a short, optional announcem
 
 == Changelog ==
 
-= 10.1.0 - Upcoming =
+= 10.1.0 - 23/12/2026 =
 * New: Guided View, with 11 guided editors covering 16 modules: Payment Gateway Fees & Discounts, PDF Invoicing, Button & Price Labels (Add to Cart, Price Labels, Sale Flash, More Button Labels), Order Numbers, Price by User Role, Wholesale Price, Checkout Custom Fields, Product Addons, Shipping Options, Left to Free Shipping, EU VAT Number, Cart Abandonment and Multicurrency.
 * New: Live Before (live store) and After (your draft) previews on your own products, cart and checkout.
 * New: Review & Publish. Drafts save nothing until you publish, and changes are grouped into Storefront, Orders and Outbound Emails.

@@ -5,12 +5,12 @@
  * Requires PHP: 7.3
  * Plugin URI: https://booster.io
  * Description: Supercharge your WooCommerce site with these awesome powerful features.
- * Version: 9.0.0
+ * Version: 10.1.0
  * Author: Pluggabl LLC
  * Author URI: https://booster.io
  * Text Domain: woocommerce-jetpack
  * Domain Path: /langs
- * WC tested up to: 11.2.1
+ * WC tested up to: 11.4.1
  * License: GNU General Public License v3.0
  *
  * @package Booster_For_WooCommerce
