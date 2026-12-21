@@ -301,11 +301,99 @@ if ( ! class_exists( 'WCJ_PDF_Invoice' ) ) :
 		}
 
 		/**
+		 * Snapshots and sets temporary order globals for a PDF render pass.
+		 *
+		 * @version 10.1.0
+		 * @since   10.1.0
+		 *
+		 * @param int $order_id Order ID.
+		 * @return array Saved snapshot for pop_order_render_state().
+		 */
+		private function push_order_render_state( $order_id ) {
+			global $wcj_pdf_invoice_data;
+			// phpcs:disable WordPress.Security.NonceVerification
+			$state = array(
+				'has_order_id' => array_key_exists( 'order_id', $_GET ),
+				'order_id'     => array_key_exists( 'order_id', $_GET ) ? $_GET['order_id'] : null,
+				'has_country'  => array_key_exists( 'billing_country', $_GET ),
+				'country'      => array_key_exists( 'billing_country', $_GET ) ? $_GET['billing_country'] : null,
+				'has_method'   => array_key_exists( 'payment_method', $_GET ),
+				'method'       => array_key_exists( 'payment_method', $_GET ) ? $_GET['payment_method'] : null,
+				'has_user_id'  => is_array( $wcj_pdf_invoice_data ) && array_key_exists( 'user_id', $wcj_pdf_invoice_data ),
+				'user_id'      => ( is_array( $wcj_pdf_invoice_data ) && array_key_exists( 'user_id', $wcj_pdf_invoice_data ) ) ? $wcj_pdf_invoice_data['user_id'] : null,
+				'pushed'       => false,
+			);
+			try {
+				$the_order = wcj_get_order( $order_id );
+				if ( $the_order ) {
+					$_GET['billing_country'] = ( WCJ_IS_WC_VERSION_BELOW_3 ? $the_order->billing_country : $the_order->get_billing_country() );
+					$_GET['payment_method']  = wcj_order_get_payment_method( $the_order );
+					if ( ! is_array( $wcj_pdf_invoice_data ) ) {
+						$wcj_pdf_invoice_data = array();
+					}
+					$wcj_pdf_invoice_data['user_id'] = ( WCJ_IS_WC_VERSION_BELOW_3 ? $the_order->customer_user : $the_order->get_customer_id() );
+				} else {
+					unset( $_GET['billing_country'], $_GET['payment_method'] );
+					if ( is_array( $wcj_pdf_invoice_data ) ) {
+						unset( $wcj_pdf_invoice_data['user_id'] );
+					}
+				}
+				$_GET['order_id'] = $order_id;
+				$state['pushed']  = wcj_internal_order_render_context( 'push', $order_id );
+			} catch ( \Throwable $e ) {
+				$this->pop_order_render_state( $state );
+				throw $e;
+			}
+			// phpcs:enable WordPress.Security.NonceVerification
+			return $state;
+		}
+
+		/**
+		 * Restores saved order globals after a PDF render pass.
+		 *
+		 * @version 10.1.0
+		 * @since   10.1.0
+		 *
+		 * @param array $state Snapshot returned by push_order_render_state().
+		 */
+		private function pop_order_render_state( $state ) {
+			global $wcj_pdf_invoice_data;
+			if ( ! empty( $state['pushed'] ) ) {
+				wcj_internal_order_render_context( 'pop' );
+			}
+			// phpcs:disable WordPress.Security.NonceVerification
+			if ( $state['has_order_id'] ) {
+				$_GET['order_id'] = $state['order_id'];
+			} else {
+				unset( $_GET['order_id'] );
+			}
+			if ( $state['has_country'] ) {
+				$_GET['billing_country'] = $state['country'];
+			} else {
+				unset( $_GET['billing_country'] );
+			}
+			if ( $state['has_method'] ) {
+				$_GET['payment_method'] = $state['method'];
+			} else {
+				unset( $_GET['payment_method'] );
+			}
+			// phpcs:enable WordPress.Security.NonceVerification
+			if ( $state['has_user_id'] ) {
+				if ( ! is_array( $wcj_pdf_invoice_data ) ) {
+					$wcj_pdf_invoice_data = array();
+				}
+				$wcj_pdf_invoice_data['user_id'] = $state['user_id'];
+			} elseif ( is_array( $wcj_pdf_invoice_data ) ) {
+				unset( $wcj_pdf_invoice_data['user_id'] );
+			}
+		}
+
+		/**
 		 * Get_html.
 		 *
 		 * Gets invoice content HTML.
 		 *
-		 * @version 6.0.1
+		 * @version 10.1.0
 		 * @since  1.0.0
 		 * @todo    [dev] pass other params (billing_country, payment_method) as global (same as user_id) instead of $_GET
 		 * @todo    [fix] `force_balance_tags()` - there are some bugs and performance issues, see http://wordpress.stackexchange.com/questions/89121/why-doesnt-default-wordpress-page-view-use-force-balance-tags
@@ -318,27 +406,20 @@ if ( ! class_exists( 'WCJ_PDF_Invoice' ) ) :
 			if ( ! empty( $internal_encoding ) ) {
 				mb_internal_encoding( $internal_encoding );
 			}
-			$_GET['order_id'] = $order_id;
-			$the_order        = wc_get_order( $order_id );
-			if ( ! isset( $_GET['billing_country'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification
-				$_GET['billing_country'] = ( WCJ_IS_WC_VERSION_BELOW_3 ? $the_order->billing_country : $the_order->get_billing_country() );
+			$render_state = $this->push_order_render_state( $order_id );
+			try {
+				$html = do_shortcode(
+					wcj_get_option(
+						'wcj_invoicing_' . $this->invoice_type . '_template',
+						w_c_j()->all_modules['pdf_invoicing_templates']->get_default_template( $this->invoice_type )
+					)
+				);
+				$html = $this->maybe_replace_tcpdf_method_params( $html, $pdf );
+				$html = force_balance_tags( $html );
+			} finally {
+				$this->pop_order_render_state( $render_state );
+				mb_internal_encoding( $this->original_internal_coding );
 			}
-			if ( ! isset( $_GET['payment_method'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification
-				$_GET['payment_method'] = wcj_order_get_payment_method( $the_order );
-			}
-			global $wcj_pdf_invoice_data;
-			if ( ! isset( $wcj_pdf_invoice_data['user_id'] ) ) {
-				$wcj_pdf_invoice_data['user_id'] = ( WCJ_IS_WC_VERSION_BELOW_3 ? $the_order->customer_user : $the_order->get_customer_id() );
-			}
-			$html = do_shortcode(
-				wcj_get_option(
-					'wcj_invoicing_' . $this->invoice_type . '_template',
-					w_c_j()->all_modules['pdf_invoicing_templates']->get_default_template( $this->invoice_type )
-				)
-			);
-			$html = $this->maybe_replace_tcpdf_method_params( $html, $pdf );
-			$html = force_balance_tags( $html );
-			mb_internal_encoding( $this->original_internal_coding );
 			return $html;
 		}
 
@@ -353,38 +434,43 @@ if ( ! class_exists( 'WCJ_PDF_Invoice' ) ) :
 			global $wp_filesystem;
 			require_once ABSPATH . '/wp-admin/includes/file.php';
 			WP_Filesystem();
-			$pdf     = $this->prepare_pdf();
-			$html    = $this->get_html( $this->order_id, $pdf );
-			$styling = '<style>' . wcj_get_option(
-				'wcj_invoicing_' . $this->invoice_type . '_css',
-				w_c_j()->all_modules['pdf_invoicing_styling']->get_default_css_template( $this->invoice_type )
-			) . '</style>';
-			$pdf->writeHTMLCell( 0, 0, '', '', $styling . $html, 0, 1, 0, true, '', true );
-			// Invoice Paid Stamp.
-			if ( 'invoice' === $this->invoice_type && 'yes' === wcj_get_option( 'wcj_invoicing_invoice_paid_stamp_enabled', 'yes' ) ) {
-				$paid_stamp_image = '';
-				if ( wcj_get_option( 'wcj_invoicing_invoice_custom_paid_stamp', 'yes' ) !== '' ) {
-					$paid_stamp_image = wcj_get_option( 'wcj_invoicing_invoice_custom_paid_stamp', 'yes' );
-				} else {
-					$paid_stamp_image = wcj_plugin_url() . '/assets/images/paid_stamp_1.png';
+			$render_state = $this->push_order_render_state( $this->order_id );
+			try {
+				$pdf     = $this->prepare_pdf();
+				$html    = $this->get_html( $this->order_id, $pdf );
+				$styling = '<style>' . wcj_get_option(
+					'wcj_invoicing_' . $this->invoice_type . '_css',
+					w_c_j()->all_modules['pdf_invoicing_styling']->get_default_css_template( $this->invoice_type )
+				) . '</style>';
+				$pdf->writeHTMLCell( 0, 0, '', '', $styling . $html, 0, 1, 0, true, '', true );
+				// Invoice Paid Stamp.
+				if ( 'invoice' === $this->invoice_type && 'yes' === wcj_get_option( 'wcj_invoicing_invoice_paid_stamp_enabled', 'yes' ) ) {
+					$paid_stamp_image = '';
+					if ( wcj_get_option( 'wcj_invoicing_invoice_custom_paid_stamp', 'yes' ) !== '' ) {
+						$paid_stamp_image = wcj_get_option( 'wcj_invoicing_invoice_custom_paid_stamp', 'yes' );
+					} else {
+						$paid_stamp_image = wcj_plugin_url() . '/assets/images/paid_stamp_1.png';
+					}
+
+					$included_gateways = wcj_get_option( 'wcj_invoicing_invoice_paid_stamp_payment_gateways', array() );
+					$the_order         = wc_get_order( $this->order_id );
+					$payment_method    = wcj_order_get_payment_method( $the_order );
+
+					if ( empty( $included_gateways ) ) {
+						$included_gateway = true;
+					} else {
+						$included_gateway = in_array( $payment_method, $included_gateways, true );
+					}
+					if ( true === $included_gateway ) {
+						$pdf->Image( $paid_stamp_image, 90, 180, 40, 40 );
+					}
 				}
 
-				$included_gateways = wcj_get_option( 'wcj_invoicing_invoice_paid_stamp_payment_gateways', array() );
-				$the_order         = wc_get_order( $this->order_id );
-				$payment_method    = wcj_order_get_payment_method( $the_order );
-
-				if ( empty( $included_gateways ) ) {
-					$included_gateway = true;
-				} else {
-					$included_gateway = in_array( $payment_method, $included_gateways, true );
-				}
-				if ( true === $included_gateway ) {
-					$pdf->Image( $paid_stamp_image, 90, 180, 40, 40 );
-				}
+				$result_pdf = $pdf->Output( '', 'S' );
+				$file_name  = $this->get_file_name();
+			} finally {
+				$this->pop_order_render_state( $render_state );
 			}
-
-			$result_pdf = $pdf->Output( '', 'S' );
-			$file_name  = $this->get_file_name();
 			if ( 'F' === $dest ) {
 				$file_path = wcj_get_invoicing_temp_dir() . '/' . $file_name;
 				if ( ! self::write_pdf_bytes( $file_path, $result_pdf ) ) {

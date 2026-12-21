@@ -318,33 +318,28 @@ if ( ! class_exists( 'WCJ_Shortcodes' ) ) :
 
 			// Check if billing country by arg is ok.
 			// phpcs:disable WordPress.Security.NonceVerification
-			if ( '' !== $atts['billing_country'] ) {
-				if ( ! isset( $_GET['order_id'] ) ) {
+			if ( '' !== $atts['billing_country'] || '' !== $atts['not_billing_country'] ) {
+				$bc_from_query = false;
+				$bc_order_id   = ( isset( $atts['order_id'] ) && is_scalar( $atts['order_id'] ) ) ? absint( $atts['order_id'] ) : 0;
+				if ( 0 === $bc_order_id && isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ) {
+					$bc_order_id   = absint( wp_unslash( $_GET['order_id'] ) );
+					$bc_from_query = true;
+				}
+				if ( $bc_order_id <= 0 ) {
 					return '';
 				}
-				$order_id       = sanitize_text_field( wp_unslash( $_GET['order_id'] ) );
-				$orders         = new WC_Order( $order_id );
+				$orders = wcj_get_order( $bc_order_id );
+				if ( ! $orders || ! wcj_current_user_can_access_order( $orders, ! $bc_from_query ) ) {
+					return '';
+				}
 				$billing_contry = $orders->get_billing_country();
-				if ( ! isset( $billing_contry ) ) {
-
-					return '';
+				if ( '' !== $atts['billing_country'] ) {
+					if ( ! isset( $billing_contry ) || ! in_array( $billing_contry, $this->custom_explode( $atts['billing_country'] ), true ) ) {
+						return '';
+					}
 				}
-				if ( ! in_array( $billing_contry, $this->custom_explode( $atts['billing_country'] ), true ) ) {
-
-					return '';
-				}
-			}
-			// Check if billing country by arg is ok (not in...).
-			if ( '' !== $atts['not_billing_country'] ) {
-				if ( ! isset( $_GET['order_id'] ) ) {
-					return '';
-				}
-				$order_id       = sanitize_text_field( wp_unslash( $_GET['order_id'] ) );
-				$orders         = new WC_Order( $order_id );
-				$billing_contry = $orders->get_billing_country();
-				if ( isset( $billing_contry ) ) {
-					if ( in_array( $billing_contry, $this->custom_explode( $atts['not_billing_country'] ), true ) ) {
-
+				if ( '' !== $atts['not_billing_country'] ) {
+					if ( isset( $billing_contry ) && in_array( $billing_contry, $this->custom_explode( $atts['not_billing_country'] ), true ) ) {
 						return '';
 					}
 				}
