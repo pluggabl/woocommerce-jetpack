@@ -170,23 +170,38 @@ if ( ! class_exists( 'WC_Email_WCJ_Custom' ) ) :
 					global $post;
 					$post = ( WCJ_IS_WC_VERSION_BELOW_3 ? $this->object->post : get_post( $object_id ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 					setup_postdata( $post );
-					$_GET['order_id'] = $object_id;
+					// phpcs:ignore WordPress.Security.NonceVerification
+					$has_prev_order_id = array_key_exists( 'order_id', $_GET );
+					// phpcs:ignore WordPress.Security.NonceVerification
+					$prev_order_id         = $has_prev_order_id ? $_GET['order_id'] : null;
+					$_GET['order_id']      = $object_id;
+					$overwrote_order_id    = true;
+					$pushed_internal_order = wcj_internal_order_render_context( 'push', $object_id );
 				}
 			}
 
-			$this->recipient = do_shortcode( $this->recipient );
+			try {
+				$this->recipient = do_shortcode( $this->recipient );
 
-			if ( ! $this->get_recipient() ) {
+				if ( ! $this->get_recipient() ) {
+					return;
+				}
+
+				$this->send( $this->get_recipient(), do_shortcode( $this->get_subject() ), do_shortcode( $this->get_content() ), $this->get_headers(), $this->get_attachments() );
+			} finally {
+				if ( isset( $pushed_internal_order ) && $pushed_internal_order ) {
+					wcj_internal_order_render_context( 'pop' );
+				}
+				if ( isset( $overwrote_order_id ) && $overwrote_order_id ) {
+					if ( isset( $has_prev_order_id ) && $has_prev_order_id ) {
+						$_GET['order_id'] = $prev_order_id;
+					} else {
+						unset( $_GET['order_id'] );
+					}
+				}
 				if ( $object_id ) {
 					wp_reset_postdata();
 				}
-				return;
-			}
-
-			$this->send( $this->get_recipient(), do_shortcode( $this->get_subject() ), do_shortcode( $this->get_content() ), $this->get_headers(), $this->get_attachments() );
-
-			if ( $object_id ) {
-				wp_reset_postdata();
 			}
 		}
 

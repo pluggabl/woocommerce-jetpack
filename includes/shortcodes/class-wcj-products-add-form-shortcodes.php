@@ -370,6 +370,40 @@ if ( ! class_exists( 'WCJ_Products_Add_Form_Shortcodes' ) ) :
 		}
 
 		/**
+		 * Keep frontend product text literal, including inactive shortcode names.
+		 *
+		 * @param mixed $value Unslashed frontend text.
+		 * @return string
+		 */
+		private function sanitize_product_by_user_text( $value ) {
+			if ( ! is_string( $value ) ) {
+				return '';
+			}
+			$value = sanitize_text_field( $value );
+			for ( $i = 0; $i < 5; $i++ ) {
+				$stripped = strip_shortcodes( $value );
+				if ( $stripped === $value ) {
+					break;
+				}
+				$value = $stripped;
+			}
+			if ( strip_shortcodes( $value ) !== $value ) {
+				$value = str_replace( array( '[', ']' ), '', $value );
+			}
+			return strtr( $value, array( '[' => '&#091;', ']' => '&#093;' ) );
+		}
+
+		/**
+		 * Restore only our literal bracket entities before contextual form escaping.
+		 *
+		 * @param string $value Saved or submitted product text.
+		 * @return string
+		 */
+		private function product_by_user_text_for_form( $value ) {
+			return strtr( $value, array( '&#091;' => '[', '&#093;' => ']' ) );
+		}
+
+		/**
 		 * Wc_add_new_product.
 		 *
 		 * @version 2.8.0

@@ -42,7 +42,7 @@ if ( ! class_exists( 'WCJ_Order_Items_Shortcodes' ) ) :
 
 			$modified_atts = array_merge(
 				array(
-					'order_id'                            => ( isset( $_GET['order_id'] ) ) ? sanitize_text_field( wp_unslash( $_GET['order_id'] ) ) : get_the_ID(), //phpcs:ignore WordPress.Security.NonceVerification
+					'order_id'                            => 0,
 					'hide_currency'                       => 'no',
 					'table_class'                         => '',
 					'shipping_as_item'                    => '', // e.g.: 'Shipping'.
@@ -123,14 +123,33 @@ if ( ! class_exists( 'WCJ_Order_Items_Shortcodes' ) ) :
 			$atts['product_barcode_width']               = wcj_sanitize_input_attribute_values( $atts['product_barcode_width'] );
 			$atts['product_barcode_height']              = wcj_sanitize_input_attribute_values( $atts['product_barcode_height'] );
 
-			if ( true === wcj_is_hpos_enabled() ) {
-				$this->the_order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
-			} else {
-				$this->the_order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
+			$this->the_order = null;
+			$from_query      = false;
+			$order_id        = absint( wcj_sanitize_input_attribute_values( $atts['order_id'] ) );
+			if ( 0 === $order_id ) {
+				// phpcs:ignore WordPress.Security.NonceVerification
+				if ( isset( $_GET['order_id'] ) && is_scalar( $_GET['order_id'] ) ) {
+					// phpcs:ignore WordPress.Security.NonceVerification
+					$order_id   = absint( wp_unslash( $_GET['order_id'] ) );
+					$from_query = true;
+				} else {
+					$order_id = absint( get_the_ID() );
+				}
 			}
-			if ( ! $this->the_order || false === $this->the_order ) {
+			$atts['order_id'] = $order_id;
+			if ( $atts['order_id'] <= 0 ) {
 				return false;
 			}
+			if ( true === wcj_is_hpos_enabled() ) {
+				$order = ( 'shop_order' === OrderUtil::get_order_type( $atts['order_id'] ) ) ? wcj_get_order( $atts['order_id'] ) : null;
+			} else {
+				$order = ( 'shop_order' === get_post_type( $atts['order_id'] ) ) ? wc_get_order( $atts['order_id'] ) : null;
+			}
+			if ( ! $order || ! is_a( $order, 'WC_Order' ) || ! wcj_current_user_can_access_order( $order, ! $from_query ) ) {
+				$this->the_order = null;
+				return false;
+			}
+			$this->the_order = $order;
 			if ( 0 !== $atts['item_image_width'] ) {
 				$atts['product_image_width'] = $atts['item_image_width'];
 			}
@@ -149,7 +168,11 @@ if ( ! class_exists( 'WCJ_Order_Items_Shortcodes' ) ) :
 		 */
 		public function extra_check( $atts ) {
 			if ( '' !== $atts['order_user_roles'] ) {
-				$user_info           = get_userdata( $this->the_order->customer_user );
+				$customer_id         = ( WCJ_IS_WC_VERSION_BELOW_3 ? $this->the_order->customer_user : $this->the_order->get_customer_id() );
+				$user_info           = get_userdata( $customer_id );
+				if ( ! $user_info || ! is_array( $user_info->roles ) ) {
+					return false;
+				}
 				$user_roles          = $user_info->roles;
 				$user_roles_to_check = explode( ',', $atts['order_user_roles'] );
 				foreach ( $user_roles_to_check as $user_role_to_check ) {
