@@ -151,6 +151,13 @@ $settings = array(
 		'id'    => 'wcj_currency_exchange_api_key_fccapi',
 	),
 	array(
+		'title' => __( 'AllRatesToday', 'woocommerce-jetpack' ),
+		/* translators: %s: translators Added */
+		'desc'  => sprintf( __( 'More information at %s', 'woocommerce-jetpack' ), '<a target="_blank" href="https://allratestoday.com/register">https://allratestoday.com/register</a>' ),
+		'type'  => 'text',
+		'id'    => 'wcj_currency_exchange_api_key_allratestoday',
+	),
+	array(
 		'id'   => 'wcj_currency_exchange_api_key',
 		'type' => 'sectionend',
 	),
