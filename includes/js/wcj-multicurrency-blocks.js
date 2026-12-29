@@ -36,14 +36,16 @@
 				return;
 			}
 			var target =
+				document.querySelector( '.wc-block-checkout__sidebar .wp-block-woocommerce-checkout-order-summary-block' ) ||
+				document.querySelector( '.wp-block-woocommerce-checkout-totals-block' ) ||
 				document.querySelector( '.wc-block-checkout__totals' ) ||
-				document.querySelector( '.wp-block-woocommerce-checkout-order-summary-block' ) ||
 				document.querySelector( '.woocommerce-checkout-review-order' );
 			if ( ! target ) {
 				return;
 			}
 			var box = document.createElement( 'div' );
 			box.id = 'wcj-mc-reverted-notice';
+			box.className = 'wcj-mc-reverted-notice';
 			box.setAttribute( 'role', 'status' );
 			box.style.margin = '0 0 12px 0';
 			box.style.padding = '10px 12px';
