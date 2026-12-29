@@ -387,7 +387,11 @@ if ( ! class_exists( 'WCJ_General_Shortcodes' ) ) :
 		 * @param array $atts The user defined shortcode attributes.
 		 */
 		public function wcj_session_value( $atts ) {
-			return ( '' === $atts['key'] || ! isset( $_SESSION[ $atts['key'] ] ) ? '' : $_SESSION[ $atts['key'] ] ); // phpcs:ignore
+			if ( empty( $atts['key'] ) ) {
+				return '';
+			}
+			$val = wcj_session_get( $atts['key'], '' );
+			return is_scalar( $val ) ? sanitize_text_field( (string) $val ) : '';
 		}
 
 		/**

@@ -120,6 +120,10 @@ if ( ! class_exists( 'WCJ_Cart_Customization' ) ) :
 		 * @todo    [dev] maybe check `is_cart()`
 		 */
 		public function enqueue_scripts() {
+			$should_enqueue = function_exists( 'is_cart' ) && is_cart();
+			if ( ! apply_filters( 'wcj_cart_customization_enqueue_assets', $should_enqueue ) ) {
+				return;
+			}
 			wp_enqueue_script( 'wcj-cart-customization', wcj_plugin_url() . '/includes/js/wcj-cart-customization.js', array( 'jquery' ), w_c_j()->version, false );
 			wp_localize_script(
 				'wcj-cart-customization',

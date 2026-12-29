@@ -50,8 +50,10 @@ if ( ! class_exists( 'WCJ_Products_XML' ) ) :
 			parent::__construct();
 
 			if ( $this->is_enabled() ) {
-				add_action( 'init', array( $this, 'schedule_the_events' ) );
-				add_action( 'admin_init', array( $this, 'schedule_the_events' ) );
+				if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+					add_action( 'init', array( $this, 'schedule_the_events' ) );
+				}
+				add_action( 'wcj_version_updated', array( $this, 'schedule_the_events' ) );
 				add_action( 'admin_init', array( $this, 'wcj_create_products_xml' ) );
 				add_action( 'admin_notices', array( $this, 'admin_notices' ) );
 				add_filter( 'cron_schedules', array( $this, 'cron_add_custom_intervals' ) );
@@ -83,17 +85,20 @@ if ( ! class_exists( 'WCJ_Products_XML' ) ) :
 					$selected_interval = apply_filters( 'booster_option', 'weekly', wcj_get_option( 'wcj_create_products_xml_period_' . $i, 'weekly' ) );
 					foreach ( $update_intervals as $interval ) {
 						$event_timestamp = wp_next_scheduled( $event_hook, array( $interval, $i ) );
-						if ( $selected_interval === $interval ) {
-							update_option( 'wcj_create_products_xml_cron_time_' . $i, $event_timestamp );
-						}
 						if ( ! $event_timestamp && $selected_interval === $interval ) {
-							wp_schedule_event( time(), $selected_interval, $event_hook, array( $selected_interval, $i ) );
+							$scheduled = wp_schedule_event( time(), $selected_interval, $event_hook, array( $selected_interval, $i ) );
+							if ( true === $scheduled ) {
+								$event_timestamp = wp_next_scheduled( $event_hook, array( $interval, $i ) );
+							}
 						} elseif ( $event_timestamp && $selected_interval !== $interval ) {
 							wp_unschedule_event( $event_timestamp, $event_hook, array( $interval, $i ) );
 						}
+						if ( $selected_interval === $interval ) {
+							wcj_crons_update_schedule_time_option( 'wcj_create_products_xml_cron_time_' . $i, $event_timestamp );
+						}
 					}
 				} else { // Unschedule all events.
-					update_option( 'wcj_create_products_xml_cron_time_' . $i, '' );
+					wcj_crons_update_schedule_time_option( 'wcj_create_products_xml_cron_time_' . $i, false );
 					foreach ( $update_intervals as $interval ) {
 						$event_timestamp = wp_next_scheduled( $event_hook, array( $interval, $i ) );
 						if ( $event_timestamp ) {

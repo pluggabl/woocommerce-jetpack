@@ -8,7 +8,36 @@
     return;
   }
 
-  const editors = window.wcjV10Editors || {};
+  const editors = (window.wcjV10Editors = window.wcjV10Editors || {});
+  const pendingEditorScripts = {};
+
+  function ensureEditorScript(slug) {
+    if (!slug || editors[slug]) {
+      return Promise.resolve();
+    }
+    if (pendingEditorScripts[slug]) {
+      return pendingEditorScripts[slug];
+    }
+    const url = cfg.editorScripts && cfg.editorScripts[slug];
+    if (!url) {
+      return Promise.resolve();
+    }
+    pendingEditorScripts[slug] = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = url;
+      script.async = true;
+      script.onload = () => {
+        delete pendingEditorScripts[slug];
+        resolve();
+      };
+      script.onerror = () => {
+        delete pendingEditorScripts[slug];
+        reject(new Error('Failed to load editor script for ' + slug + '.'));
+      };
+      document.head.appendChild(script);
+    });
+    return pendingEditorScripts[slug];
+  }
 
   const state = {
     view: cfg.initialEditor ? 'editor' : 'catalog',
@@ -356,7 +385,28 @@
   }
 
   async function openEditor(slug, ctxObj) {
+    const mediaEditors = Array.isArray(cfg.mediaEditors) ? cfg.mediaEditors : [];
+    if (
+      mediaEditors.indexOf(slug) !== -1 &&
+      !(window.wp && window.wp.media) &&
+      cfg.dashboardUrl
+    ) {
+      let navUrl = cfg.dashboardUrl + '&v10_editor=' + encodeURIComponent(slug);
+      if (ctxObj) {
+        Object.keys(ctxObj).forEach((k) => {
+          if (ctxObj[k]) {
+            navUrl += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(ctxObj[k]);
+          }
+        });
+      }
+      window.location.assign(navUrl);
+      return;
+    }
     const seq = ++state.editorSeq;
+    await ensureEditorScript(slug);
+    if (seq !== state.editorSeq) {
+      return;
+    }
     if (state.previewAbort) {
       state.previewAbort.abort();
       state.previewAbort = null;
@@ -791,7 +841,7 @@
           <p class="wcj-v10-mod-desc">${esc(m.desc)}</p>
           <div class="wcj-v10-badges">
             <span class="wcj-v10-badge">${esc(m.category_label)}</span>
-            <span class="wcj-v10-badge">${m.blocks_status === 'blocks' ? 'Checkout Blocks' : 'Classic Checkout'}</span>
+            <span class="wcj-v10-badge">${m.blocks_status === 'blocks' ? 'Classic + Blocks' : 'Classic Checkout'}</span>
             ${m.flagship_editor ? '<span class="wcj-v10-badge is-flagship">Guided Preview</span>' : ''}
           </div>
         </div>
@@ -1479,6 +1529,7 @@
     try {
       await loadCatalog();
       if (state.editorSlug) {
+        await ensureEditorScript(state.editorSlug);
         const edMod = getEditor(state.editorSlug);
         const initCtx = edMod && edMod.initContext ? edMod.initContext(cfg) : {};
         await openEditor(state.editorSlug, initCtx);

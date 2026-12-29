@@ -103,13 +103,15 @@ if ( ! class_exists( 'WCJ_Product_By_Country' ) ) :
 		 * @since   3.6.0
 		 */
 		public function get_check_option() {
+			wcj_send_nocache_for_dynamic_output();
 			if ( 'manual' === apply_filters( 'booster_option', 'by_ip', wcj_get_option( 'wcj_product_by_country_selection_method', 'by_ip' ) ) ) {
-				if ( '' === wcj_session_get( 'wcj_selected_country' ) || null === wcj_session_get( 'wcj_selected_country' ) ) {
+				$stored = wcj_session_get( 'wcj_selected_country' );
+				if ( '' === $stored || null === $stored ) {
 					$country = wcj_get_country_by_ip();
-					wcj_session_set( 'wcj_selected_country', $country );
+					wcj_session_request_overlay( 'set', 'wcj_selected_country', $country );
 					$check_option = $country;
 				} else {
-					$check_option = wcj_session_get( 'wcj_selected_country' );
+					$check_option = $stored;
 				}
 			} else {
 				$check_option = wcj_get_country_by_ip();
@@ -143,14 +145,19 @@ if ( ! class_exists( 'WCJ_Product_By_Country' ) ) :
 		 * @since   3.1.0
 		 */
 		public function save_country_in_session() {
-			wcj_session_maybe_start();
-			$country_selector_wpnonce = isset( $_REQUEST['wcj_country_selector-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_country_selector-nonce'] ), 'wcj_country_selector' ) : false;
-			$country_wpnonce          = isset( $_REQUEST['wcj-country-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj-country-nonce'] ), 'wcj-country' ) : false;
-			if ( $country_selector_wpnonce && isset( $_REQUEST['wcj_country_selector'] ) ) {
-				wcj_session_set( 'wcj_selected_country', sanitize_text_field( wp_unslash( $_REQUEST['wcj_country_selector'] ) ) );
+			$allowed_countries = $this->get_options_list();
+			// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Low-risk storefront country preference validated strictly against store's allowed country list (works on cached pages).
+			$requested = '';
+			if ( isset( $_REQUEST['wcj_country_selector'] ) && '' !== $_REQUEST['wcj_country_selector'] ) {
+				$requested = strtoupper( sanitize_text_field( wp_unslash( $_REQUEST['wcj_country_selector'] ) ) );
+			} elseif ( isset( $_REQUEST['wcj-country'] ) && '' !== $_REQUEST['wcj-country'] ) {
+				$requested = strtoupper( sanitize_text_field( wp_unslash( $_REQUEST['wcj-country'] ) ) );
 			}
-			if ( $country_wpnonce && isset( $_REQUEST['wcj-country'] ) ) {
-				wcj_session_set( 'wcj_selected_country', sanitize_text_field( wp_unslash( $_REQUEST['wcj-country'] ) ) );
+			// phpcs:enable
+			if ( '' !== $requested && is_array( $allowed_countries ) && array_key_exists( $requested, $allowed_countries ) ) {
+				wcj_session_set( 'wcj_selected_country', $requested );
+			} elseif ( null !== wcj_session_get( 'wcj_selected_country' ) ) {
+				wcj_send_nocache_for_dynamic_output();
 			}
 		}
 

@@ -53,11 +53,30 @@ if ( ! function_exists( 'wcj_crons_get_all_intervals' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wcj_crons_update_schedule_time_option' ) ) {
+	/**
+	 * Type-safe string-guarded cron timestamp option writer.
+	 *
+	 * Prevents WordPress update_option() int===string misses from firing unchanged SQL UPDATE queries.
+	 *
+	 * @since 10.2.0
+	 * @param string    $option_name     Option name.
+	 * @param int|false $event_timestamp Scheduled timestamp or false.
+	 * @return void
+	 */
+	function wcj_crons_update_schedule_time_option( $option_name, $event_timestamp ) {
+		$new_val = $event_timestamp ? (string) $event_timestamp : '';
+		if ( (string) get_option( $option_name, '' ) !== $new_val ) {
+			update_option( $option_name, $new_val, false );
+		}
+	}
+}
+
 if ( ! function_exists( 'wcj_crons_schedule_the_events' ) ) {
 	/**
 	 * Wcj_crons_schedule_the_events.
 	 *
-	 * @version 3.2.4
+	 * @version 10.2.0
 	 * @since   3.2.4
 	 * @param   string $event_hook defines the event_hook.
 	 * @param   string $selected_interval defines the selected_interval.
@@ -66,13 +85,16 @@ if ( ! function_exists( 'wcj_crons_schedule_the_events' ) ) {
 		$intervals = array_keys( wcj_crons_get_all_intervals() );
 		foreach ( $intervals as $interval ) {
 			$event_timestamp = wp_next_scheduled( $event_hook, array( $interval ) );
-			if ( $selected_interval === $interval ) {
-				update_option( $event_hook . '_time', $event_timestamp );
-			}
 			if ( ! $event_timestamp && $selected_interval === $interval ) {
-				wp_schedule_event( time(), $selected_interval, $event_hook, array( $selected_interval ) );
+				$scheduled = wp_schedule_event( time(), $selected_interval, $event_hook, array( $selected_interval ) );
+				if ( true === $scheduled ) {
+					$event_timestamp = wp_next_scheduled( $event_hook, array( $interval ) );
+				}
 			} elseif ( $event_timestamp && $selected_interval !== $interval ) {
 				wp_unschedule_event( $event_timestamp, $event_hook, array( $interval ) );
+			}
+			if ( $selected_interval === $interval ) {
+				wcj_crons_update_schedule_time_option( $event_hook . '_time', $event_timestamp );
 			}
 		}
 	}

@@ -130,21 +130,13 @@ $settings = array(
 	array(
 		'title'   => __( 'Session Type in Booster', 'woocommerce-jetpack' ),
 		'id'      => 'wcj_general_advanced_session_type',
-		'default' => 'standard',
+		'default' => 'wc',
 		'type'    => 'select',
 		'options' => array(
-			'standard' => __( 'Standard PHP sessions', 'woocommerce-jetpack' ),
-			'wc'       => __( 'WC sessions', 'woocommerce-jetpack' ),
+			'wc'       => __( 'WC sessions (Recommended)', 'woocommerce-jetpack' ),
+			'standard' => __( 'Standard PHP sessions (Legacy)', 'woocommerce-jetpack' ),
 		),
-		'desc'    => __( 'If you are having issues with currency related modules, You can change the session type', 'woocommerce-jetpack' ),
-	),
-	array(
-		'title'    => __( 'Read and Close', 'woocommerce-jetpack' ),
-		'desc'     => __( 'Enable <strong>Read and Close</strong> parameter on <strong>session_start()</strong>.', 'woocommerce-jetpack' ),
-		'desc_tip' => __( 'Requires Session Type option set as Standard PHP Sessions and PHP version >= 7.0', 'woocommerce-jetpack' ),
-		'id'       => 'wcj_general_advanced_session_read_and_close',
-		'default'  => 'no',
-		'type'     => 'checkbox',
+		'desc'    => __( 'WooCommerce sessions (recommended) work with page caching and avoid PHP session locking. Use PHP sessions only if custom code needs them.', 'woocommerce-jetpack' ),
 	),
 	array(
 		'title'    => __( 'Datepicker/Weekpicker CSS Loading', 'woocommerce-jetpack' ),

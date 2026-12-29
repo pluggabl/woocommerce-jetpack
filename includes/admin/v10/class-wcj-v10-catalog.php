@@ -123,9 +123,6 @@ if ( ! class_exists( 'WCJ_V10_Catalog' ) ) :
 				'checkout_custom_fields',
 				'checkout_files_upload',
 				'checkout_core_fields',
-				'eu_vat_number',
-				'cart_abandonment',
-				'left_to_free_shipping',
 			);
 
 			$modules = array();

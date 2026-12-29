@@ -94,8 +94,10 @@ if ( ! class_exists( 'WCJ_Orders' ) ) :
 					add_filter( 'admin_notices', array( $this, 'admin_notice_regenerate_download_permissions' ) );
 					// All orders - Cron.
 					if ( 'disabled' !== apply_filters( 'booster_option', 'disabled', wcj_get_option( 'wcj_order_bulk_regenerate_download_permissions_all_orders_cron', 'disabled' ) ) ) {
-						add_action( 'init', array( $this, 'schedule_bulk_regenerate_download_permissions_all_orders_cron' ) );
-						add_action( 'admin_init', array( $this, 'schedule_bulk_regenerate_download_permissions_all_orders_cron' ) );
+						if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+							add_action( 'init', array( $this, 'schedule_bulk_regenerate_download_permissions_all_orders_cron' ) );
+						}
+						add_action( 'wcj_version_updated', array( $this, 'schedule_bulk_regenerate_download_permissions_all_orders_cron' ) );
 						add_filter( 'cron_schedules', array( $this, 'wcj_crons_add_custom_intervals' ) );
 						add_action( 'wcj_bulk_regenerate_download_permissions_all_orders_cron', array( $this, 'bulk_regenerate_download_permissions_all_orders' ) );
 					}

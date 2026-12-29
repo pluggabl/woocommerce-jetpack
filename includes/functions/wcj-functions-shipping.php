@@ -214,66 +214,87 @@ if ( ! function_exists( 'wcj_get_woocommerce_package_rates_module_filter_priorit
 	}
 }
 
-if ( ! function_exists( 'wcj_get_left_to_free_shipping' ) ) {
+if ( ! function_exists( 'wcj_get_left_to_free_shipping_data' ) ) {
 	/**
-	 * Wcj_get_left_to_free_shipping.
+	 * Compute structured Left-to-Free-Shipping state for Classic and Blocks surfaces.
 	 *
-	 * @version 6.0.1
-	 * @since   2.4.4
-	 * @return  string
-	 * @todo    (maybe) go through all packages instead of only `$packages[0]`
-	 * @param string $content Get content.
-	 * @param int    $multiply_by shipping multiply by.
+	 * @version 10.2.0
+	 * @since   10.2.0
+	 * @param float|int $multiply_by Optional currency/amount multiplier.
+	 * @return array<string, mixed>
 	 */
-	function wcj_get_left_to_free_shipping( $content, $multiply_by = 1 ) {
-		// "You have Free delivery"
-		$packages = WC()->shipping->get_packages();
-		if ( function_exists( 'WC' ) && ( WC()->shipping ) && ( $packages ) ) {
-			foreach ( $packages as $i => $package ) {
-				$available_shipping_methods = $package['rates'];
-				if ( wcj_is_module_enabled( 'shipping_by_user_role' ) ) {
-					$available_shipping_methods = w_c_j()->all_modules['shipping_by_user_role']->available_shipping_methods( $available_shipping_methods, false );
-				}
-				if ( is_array( $available_shipping_methods ) ) {
-					foreach ( $available_shipping_methods as $available_shipping_method ) {
-						$method_id = ( WCJ_IS_WC_VERSION_BELOW_3_2_0 ? $available_shipping_method->method_id : $available_shipping_method->get_method_id() );
-						if ( 'free_shipping' === $method_id ) {
-							return do_shortcode( wcj_get_option( 'wcj_shipping_left_to_free_info_content_reached', __( 'You have Free delivery', 'woocommerce-jetpack' ) ) );
+	function wcj_get_left_to_free_shipping_data( $multiply_by = 1 ) {
+		$state = array(
+			'has_threshold'    => false,
+			'reached'          => false,
+			'min_amount'       => 0.0,
+			'cart_total'       => 0.0,
+			'left_amount'      => 0.0,
+			'percentage'       => 0,
+			'left_percentage'  => 100,
+			'free_method_open' => false,
+		);
+
+		if ( ! function_exists( 'WC' ) || ! WC()->cart ) {
+			return $state;
+		}
+
+		// Check if free shipping is already available in calculated packages.
+		if ( WC()->shipping ) {
+			$packages = WC()->shipping->get_packages();
+			if ( is_array( $packages ) && ! empty( $packages ) ) {
+				foreach ( $packages as $package ) {
+					$available_shipping_methods = isset( $package['rates'] ) ? $package['rates'] : array();
+					if ( wcj_is_module_enabled( 'shipping_by_user_role' ) && isset( w_c_j()->all_modules['shipping_by_user_role'] ) ) {
+						$available_shipping_methods = w_c_j()->all_modules['shipping_by_user_role']->available_shipping_methods( $available_shipping_methods, false );
+					}
+					if ( is_array( $available_shipping_methods ) ) {
+						foreach ( $available_shipping_methods as $available_shipping_method ) {
+							$method_id = ( WCJ_IS_WC_VERSION_BELOW_3_2_0 ? $available_shipping_method->method_id : $available_shipping_method->get_method_id() );
+							if ( 'free_shipping' === $method_id ) {
+								$state['has_threshold']    = true;
+								$state['reached']          = true;
+								$state['percentage']       = 100;
+								$state['left_percentage']  = 0;
+								$state['free_method_open'] = true;
+								return $state;
+							}
 						}
 					}
 				}
 			}
 		}
-		// Getting $min_free_shipping_amount.
-		$min_free_shipping_amount = 0;
+
+		// Resolve minimum free shipping threshold.
+		$min_free_shipping_amount = 0.0;
 		if ( version_compare( WCJ_WC_VERSION, '2.6.0', '<' ) ) {
 			$free_shipping = new WC_Shipping_Free_Shipping();
 			if ( in_array( $free_shipping->requires, array( 'min_amount', 'either', 'both' ), true ) ) {
-				$min_free_shipping_amount = $free_shipping->min_amount;
+				$min_free_shipping_amount = (float) $free_shipping->min_amount;
 			}
 		} else {
-			$legacy_free_shipping = new WC_Shipping_Legacy_Free_Shipping();
-			if ( 'yes' === $legacy_free_shipping->enabled ) {
-				if ( in_array( $legacy_free_shipping->requires, array( 'min_amount', 'either', 'both' ), true ) ) {
-					$min_free_shipping_amount = $legacy_free_shipping->min_amount;
+			if ( class_exists( 'WC_Shipping_Legacy_Free_Shipping' ) ) {
+				$legacy_free_shipping = new WC_Shipping_Legacy_Free_Shipping();
+				if ( 'yes' === $legacy_free_shipping->enabled && in_array( $legacy_free_shipping->requires, array( 'min_amount', 'either', 'both' ), true ) ) {
+					$min_free_shipping_amount = (float) $legacy_free_shipping->min_amount;
 				}
 			}
-			if ( 0 === $min_free_shipping_amount ) {
+			if ( $min_free_shipping_amount <= 0.0 ) {
 				$wc_shipping = WC()->shipping;
 				$wc_cart     = WC()->cart;
-				if ( function_exists( 'WC' ) && ( $wc_shipping ) && ( $wc_cart ) ) {
-					if ( $wc_shipping->enabled ) {
-						$packages = $wc_cart->get_shipping_packages();
-						if ( $packages ) {
-							$shipping_methods = $wc_shipping->load_shipping_methods( $packages[0] );
-							if ( wcj_is_module_enabled( 'shipping_by_user_role' ) ) {
-								$shipping_methods = w_c_j()->all_modules['shipping_by_user_role']->available_shipping_methods( $shipping_methods, false );
-							}
+				if ( $wc_shipping && $wc_cart && $wc_shipping->enabled ) {
+					$packages = $wc_cart->get_shipping_packages();
+					if ( is_array( $packages ) && ! empty( $packages ) ) {
+						$shipping_methods = $wc_shipping->load_shipping_methods( $packages[0] );
+						if ( wcj_is_module_enabled( 'shipping_by_user_role' ) && isset( w_c_j()->all_modules['shipping_by_user_role'] ) ) {
+							$shipping_methods = w_c_j()->all_modules['shipping_by_user_role']->available_shipping_methods( $shipping_methods, false );
+						}
+						if ( is_array( $shipping_methods ) ) {
 							foreach ( $shipping_methods as $shipping_method ) {
-								if ( 'yes' === $shipping_method->enabled && 0 !== $shipping_method->instance_id ) {
+								if ( is_object( $shipping_method ) && 'yes' === $shipping_method->enabled && 0 !== (int) $shipping_method->instance_id ) {
 									if ( 'WC_Shipping_Free_Shipping' === get_class( $shipping_method ) ) {
 										if ( in_array( $shipping_method->requires, array( 'min_amount', 'either', 'both' ), true ) ) {
-											$min_free_shipping_amount = $shipping_method->min_amount;
+											$min_free_shipping_amount = (float) $shipping_method->min_amount;
 											break;
 										}
 									}
@@ -284,32 +305,72 @@ if ( ! function_exists( 'wcj_get_left_to_free_shipping' ) ) {
 				}
 			}
 		}
-		// Outputting "left to free shipping".
-		if ( 0 !== $min_free_shipping_amount ) {
-			if ( isset( WC()->cart ) ) {
-				// Getting cart total.
-				$total                                = WC()->cart->get_displayed_subtotal();
-				$is_cart_display_prices_including_tax = ( WCJ_IS_WC_VERSION_BELOW_3_3_0 ?
-					( 'incl' === WC()->cart->tax_display_cart ) : WC()->cart->display_prices_including_tax() );
-				if ( $is_cart_display_prices_including_tax ) {
-					$total = round( $total - ( WC()->cart->get_discount_total() + WC()->cart->get_discount_tax() ), wc_get_price_decimals() );
-				} else {
-					$total = round( $total - WC()->cart->get_discount_total(), wc_get_price_decimals() );
-				}
-				// Final message.
-				if ( $total >= $min_free_shipping_amount ) {
-					return do_shortcode( wcj_get_option( 'wcj_shipping_left_to_free_info_content_reached', __( 'You have Free delivery', 'woocommerce-jetpack' ) ) );
-				} else {
-					return wcj_handle_replacements(
-						array(
-							'%left_to_free%'             => wc_price( ( $min_free_shipping_amount - $total ) * $multiply_by ),
-							'%free_shipping_min_amount%' => wc_price( ( $min_free_shipping_amount ) * $multiply_by ),
-							'%cart_total%'               => wc_price( ( $total ) * $multiply_by ),
-						),
-						( '' === $content ? __( '%left_to_free% left to free shipping', 'woocommerce-jetpack' ) : $content )
-					);
-				}
+
+		$adv_raw = get_option( 'wcj_shipping_left_to_free_advanced_min_amount', '' );
+		if ( is_scalar( $adv_raw ) && '' !== trim( (string) $adv_raw ) ) {
+			$adv_decimal = function_exists( 'wc_format_decimal' ) ? wc_format_decimal( (string) $adv_raw ) : trim( (string) $adv_raw );
+			if ( '' !== $adv_decimal && is_numeric( $adv_decimal ) && (float) $adv_decimal > 0.0 ) {
+				$min_free_shipping_amount = (float) $adv_decimal;
 			}
 		}
+
+		if ( $min_free_shipping_amount <= 0.0 ) {
+			return $state;
+		}
+
+		$total                                = (float) WC()->cart->get_displayed_subtotal();
+		$is_cart_display_prices_including_tax = ( WCJ_IS_WC_VERSION_BELOW_3_3_0 ?
+			( 'incl' === WC()->cart->tax_display_cart ) : WC()->cart->display_prices_including_tax() );
+		if ( $is_cart_display_prices_including_tax ) {
+			$total = round( $total - ( (float) WC()->cart->get_discount_total() + (float) WC()->cart->get_discount_tax() ), wc_get_price_decimals() );
+		} else {
+			$total = round( $total - (float) WC()->cart->get_discount_total(), wc_get_price_decimals() );
+		}
+		$total = max( 0.0, (float) $total );
+
+		$multiplier               = is_numeric( $multiply_by ) ? (float) $multiply_by : 1.0;
+		$left_raw                 = max( 0.0, $min_free_shipping_amount - $total );
+		$reached                  = ( $total >= $min_free_shipping_amount );
+		$left_pct                 = $reached ? 0 : (int) round( min( 100, max( 0, ( $left_raw / $min_free_shipping_amount ) * 100 ) ) );
+		$cart_pct                 = $reached ? 100 : ( 100 - $left_pct );
+		$state['has_threshold']   = true;
+		$state['reached']         = $reached;
+		$state['min_amount']      = $min_free_shipping_amount * $multiplier;
+		$state['cart_total']      = $total * $multiplier;
+		$state['left_amount']     = $left_raw * $multiplier;
+		$state['percentage']      = $cart_pct;
+		$state['left_percentage'] = $left_pct;
+
+		return $state;
+	}
+}
+
+if ( ! function_exists( 'wcj_get_left_to_free_shipping' ) ) {
+	/**
+	 * Wcj_get_left_to_free_shipping.
+	 *
+	 * @version 10.2.0
+	 * @since   2.4.4
+	 * @return  string
+	 * @todo    (maybe) go through all packages instead of only `$packages[0]`
+	 * @param string $content Get content.
+	 * @param int    $multiply_by shipping multiply by.
+	 */
+	function wcj_get_left_to_free_shipping( $content, $multiply_by = 1 ) {
+		$state = wcj_get_left_to_free_shipping_data( $multiply_by );
+		if ( ! $state['has_threshold'] ) {
+			return '';
+		}
+		if ( $state['reached'] ) {
+			return do_shortcode( wcj_get_option( 'wcj_shipping_left_to_free_info_content_reached', __( 'You have Free delivery', 'woocommerce-jetpack' ) ) );
+		}
+		return wcj_handle_replacements(
+			array(
+				'%left_to_free%'             => wc_price( $state['left_amount'] ),
+				'%free_shipping_min_amount%' => wc_price( $state['min_amount'] ),
+				'%cart_total%'               => wc_price( $state['cart_total'] ),
+			),
+			( '' === $content ? __( '%left_to_free% away from free shipping', 'woocommerce-jetpack' ) : $content )
+		);
 	}
 }

@@ -96,11 +96,12 @@ if ( ! defined( 'WCJ_SESSION_TYPE' ) ) {
 	/**
 	 * Session type.
 	 *
-	 * @version 3.6.0
+	 * Defaults to WooCommerce sessions ('wc') to avoid PHP session locking and anonymous PHPSESSID cookies.
+	 *
+	 * @version 10.2.0
 	 * @since   3.1.0
-	 * @todo    (maybe) set default to `wc`
 	 */
-	define( 'WCJ_SESSION_TYPE', ( 'yes' === wcj_get_option( 'wcj_general_enabled', 'no' ) ? wcj_get_option( 'wcj_general_advanced_session_type', 'standard' ) : 'standard' ) );
+	define( 'WCJ_SESSION_TYPE', ( 'yes' === wcj_get_option( 'wcj_general_enabled', 'no' ) ? wcj_get_option( 'wcj_general_advanced_session_type', 'wc' ) : 'wc' ) );
 }
 
 if ( ! defined( 'WCJ_VERSION_OPTION' ) ) {

@@ -57,11 +57,30 @@ if ( ! class_exists( 'WCJ_Scripts' ) ) :
 		/**
 		 * Enqueue_wcj_backend_scripts.
 		 *
-		 * @version 2.5.3
+		 * Scoped to Booster and WooCommerce admin screens with stable plugin version.
+		 *
+		 * @version 10.2.0
 		 * @since   2.5.3
 		 */
 		public function enqueue_wcj_backend_scripts() {
-			wp_enqueue_style( 'wcj-admin', wcj_plugin_url() . '/includes/css/wcj-admin.css', array(), time() );
+			$screen         = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+			$should_enqueue = true;
+			if ( $screen && isset( $screen->id ) ) {
+				$screen_id      = (string) $screen->id;
+				$should_enqueue = (
+					false !== strpos( $screen_id, 'wcj' ) ||
+					false !== strpos( $screen_id, 'woocommerce' ) ||
+					false !== strpos( $screen_id, 'booster' ) ||
+					'shop_order' === $screen_id ||
+					'edit-shop_order' === $screen_id ||
+					'product' === $screen_id ||
+					'edit-product' === $screen_id
+				);
+			}
+			if ( ! apply_filters( 'wcj_scripts_enqueue_admin_css', $should_enqueue, $screen ) ) {
+				return;
+			}
+			wp_enqueue_style( 'wcj-admin', wcj_plugin_url() . '/includes/css/wcj-admin.css', array(), w_c_j()->version );
 		}
 
 		/**
@@ -77,10 +96,19 @@ if ( ! class_exists( 'WCJ_Scripts' ) ) :
 		/**
 		 * Enqueue_frontend_scripts.
 		 *
-		 * @version 2.4.0
+		 * Scoped to product/checkout pages where datepicker/timepicker inputs render,
+		 * with an explicit filter escape hatch for custom shortcodes/builders.
+		 *
+		 * @version 10.2.0
 		 * @since   2.3.0
 		 */
 		public function enqueue_frontend_scripts() {
+			$needs_on_page =
+				( wcj_is_module_enabled( 'checkout_custom_fields' ) && function_exists( 'is_checkout' ) && is_checkout() ) ||
+				( ( wcj_is_module_enabled( 'product_input_fields' ) || wcj_is_module_enabled( 'product_bookings' ) ) && function_exists( 'is_product' ) && is_product() );
+			if ( ! apply_filters( 'wcj_scripts_enqueue_frontend_datepicker_assets', $needs_on_page ) ) {
+				return;
+			}
 			$this->maybe_enqueue_datepicker_scripts();
 			$this->maybe_enqueue_timepicker_scripts();
 			$this->maybe_enqueue_datepicker_style();
@@ -150,7 +178,7 @@ if ( ! class_exists( 'WCJ_Scripts' ) ) :
 				if ( wcj_is_module_enabled( 'general' ) ) {
 					$datepicker_css_path = wcj_get_option( 'wcj_general_advanced_datepicker_css', $datepicker_css_path );
 				}
-				wp_enqueue_style( 'jquery-ui-style', $datepicker_css_path, array(), time() );
+				wp_enqueue_style( 'jquery-ui-style', $datepicker_css_path, array(), w_c_j()->version );
 			}
 		}
 

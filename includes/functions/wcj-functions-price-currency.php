@@ -191,7 +191,7 @@ if ( ! function_exists( 'wcj_price_by_product_base_currency' ) ) {
 		if ( '' === $price ) {
 			return $price;
 		}
-		$do_save = ( 'yes' === wcj_get_option( 'wcj_multicurrency_base_price_save_prices', 'no' ) );
+		$do_save = empty( $GLOBALS['wcj_pa_converting_addon_price'] ) && ( 'yes' === wcj_get_option( 'wcj_multicurrency_base_price_save_prices', 'no' ) );
 		if ( $do_save ) {
 			$_current_filter = current_filter();
 			if ( '' === $_current_filter ) {
@@ -234,7 +234,7 @@ if ( ! function_exists( 'wcj_price_by_country' ) ) {
 
 		$is_price_modified = false;
 
-		if ( 'yes' === wcj_get_option( 'wcj_price_by_country_local_enabled', 'yes' ) ) {
+		if ( empty( $GLOBALS['wcj_pa_converting_addon_price'] ) && 'yes' === wcj_get_option( 'wcj_price_by_country_local_enabled', 'yes' ) ) {
 			// Per product.
 			$meta_box_id = 'price_by_country';
 			$scope       = 'local';

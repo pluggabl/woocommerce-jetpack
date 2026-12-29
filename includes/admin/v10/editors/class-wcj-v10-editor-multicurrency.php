@@ -229,7 +229,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Multicurrency' ) ) :
 				),
 				'revert'             => array(
 					'goes_live' => true,
-					'impact'    => __( 'Reverts cart and/or checkout currency back to base currency (Classic Checkout/Cart only).', 'woocommerce-jetpack' ),
+					'impact'    => __( 'Reverts cart and/or checkout currency back to base currency on both Classic and Cart/Checkout Blocks.', 'woocommerce-jetpack' ),
 				),
 				'switcher_template'  => array(
 					'goes_live' => true,
@@ -410,12 +410,6 @@ if ( ! class_exists( 'WCJ_V10_Editor_Multicurrency' ) ) :
 						__( 'Page cache detected (%s): Exclude the wcj-currency cookie/session from cached pages so one visitor\'s currency is never served to everyone.', 'woocommerce-jetpack' ),
 						implode( ', ', $caches )
 					),
-				);
-			}
-			if ( $is_blocks && 'no' !== $revert ) {
-				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Block Cart/Checkout detected: "Revert to default currency" uses Classic hooks and does NOT revert prices inside Cart & Checkout Blocks.', 'woocommerce-jetpack' ),
 				);
 			}
 			if ( $is_pro && 'auto' === $rate_mode && ! $cer_on ) {
@@ -659,21 +653,6 @@ if ( ! class_exists( 'WCJ_V10_Editor_Multicurrency' ) ) :
 							__( 'Exchange rate for Currency #%d must be greater than 0 (empty or 0 rates zero out storefront prices).', 'woocommerce-jetpack' ),
 							$s
 						),
-						array( 'status' => 400 )
-					);
-				}
-			}
-
-			// Block Revert on WooCommerce Cart/Checkout Blocks because is_cart()/is_checkout() return false in Store API.
-			if ( 'no' !== $draft['revert'] && ( empty( $live['enabled'] ) || isset( $changed_map['revert'] ) || isset( $changed_map['enabled'] ) ) ) {
-				$chk_id = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'checkout' ) : 0;
-				$crt_id = function_exists( 'wc_get_page_id' ) ? (int) wc_get_page_id( 'cart' ) : 0;
-				$has_blk = ( $chk_id > 0 && function_exists( 'has_block' ) && has_block( 'woocommerce/checkout', $chk_id ) )
-					|| ( $crt_id > 0 && function_exists( 'has_block' ) && has_block( 'woocommerce/cart', $crt_id ) );
-				if ( $has_blk ) {
-					return new WP_Error(
-						'wcj_v10_mc_blocks_revert',
-						__( 'Your store uses WooCommerce Cart or Checkout Blocks, where "Revert to default currency" cannot trigger. Set Revert to "Do not revert" or switch Checkout to Classic shortcode.', 'woocommerce-jetpack' ),
 						array( 'status' => 400 )
 					);
 				}

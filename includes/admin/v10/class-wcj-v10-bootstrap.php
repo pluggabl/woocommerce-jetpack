@@ -23,7 +23,7 @@ if ( ! class_exists( 'WCJ_V10_Bootstrap' ) ) :
 	class WCJ_V10_Bootstrap {
 
 		const META_UI_MODE = 'wcj_v10_ui_mode';
-		const VERSION      = '10.0.0-phase1';
+		const VERSION      = '10.2.0';
 
 		/**
 		 * Initialize admin hooks (never loaded on frontend or Store API REST requests).
@@ -274,8 +274,9 @@ if ( ! class_exists( 'WCJ_V10_Bootstrap' ) ) :
 
 			$initial_editor = '' !== $v10_editor ? $v10_editor : self::map_section_to_editor( $section );
 			$initial_tab    = 'wcj-plugins' === $page ? 'all' : 'active';
+			$media_editors  = WCJ_V10_Registry::media_editor_slugs();
 
-			if ( function_exists( 'wp_enqueue_media' ) ) {
+			if ( '' !== $initial_editor && in_array( $initial_editor, $media_editors, true ) && function_exists( 'wp_enqueue_media' ) ) {
 				wp_enqueue_media();
 			}
 
@@ -292,19 +293,26 @@ if ( ! class_exists( 'WCJ_V10_Bootstrap' ) ) :
 				$css_ver
 			);
 
-			$editor_scripts = WCJ_V10_Registry::editor_scripts();
-			$app_deps       = array();
-			foreach ( $editor_scripts as $handle => $rel ) {
-				$abs = $plugin_root . $rel;
-				$ver = file_exists( $abs ) ? self::VERSION . '.' . (string) filemtime( $abs ) : self::VERSION;
-				wp_enqueue_script(
-					$handle,
-					wcj_plugin_url() . $rel,
-					array(),
-					$ver,
-					true
-				);
-				$app_deps[] = $handle;
+			$editor_script_urls = WCJ_V10_Registry::editor_script_urls( $plugin_root, self::VERSION );
+			$app_deps           = array();
+			if ( '' !== $initial_editor ) {
+				$initial_cls = WCJ_V10_Registry::get( $initial_editor );
+				if ( $initial_cls ) {
+					$rel = $initial_cls::script();
+					if ( '' !== $rel ) {
+						$handle = 'wcj-v10-ed-' . sanitize_key( $initial_editor );
+						$abs    = $plugin_root . $rel;
+						$ver    = file_exists( $abs ) ? self::VERSION . '.' . (string) filemtime( $abs ) : self::VERSION;
+						wp_enqueue_script(
+							$handle,
+							wcj_plugin_url() . $rel,
+							array(),
+							$ver,
+							true
+						);
+						$app_deps[] = $handle;
+					}
+				}
 			}
 
 			wp_enqueue_script(
@@ -325,6 +333,8 @@ if ( ! class_exists( 'WCJ_V10_Bootstrap' ) ) :
 					'isExistingStore'   => self::is_existing_store(),
 					'upgradeUrl'        => 'https://booster.io/buy-booster/',
 					'guidedDocsUrl'     => 'https://booster.io/docs/woocommerce-guided-view/',
+					'editorScripts'     => $editor_script_urls,
+					'mediaEditors'      => $media_editors,
 					'editorDocsSlugs'   => array(
 						'payment_gateways_fees'  => 'woocommerce-payment-gateways-fees-and-discounts',
 						'pdf_invoicing'          => 'woocommerce-pdf-invoicing-and-packing-slips',

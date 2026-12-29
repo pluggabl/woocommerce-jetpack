@@ -35,6 +35,15 @@ if ( ! class_exists( 'WCJ_V10_Editor_Base' ) ) :
 		}
 
 		/**
+		 * Whether this editor uses the WordPress media modal (wp.media).
+		 *
+		 * @return bool
+		 */
+		public static function uses_media() {
+			return false;
+		}
+
+		/**
 		 * Context keys accepted by this editor.
 		 *
 		 * @return array<int, string>

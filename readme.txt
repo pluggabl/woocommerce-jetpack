@@ -5,7 +5,7 @@ Tags: woocommerce, abandoned cart, cart recovery, swatches, woocommerce pdf invo
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.3
-Stable tag: 10.1.0
+Stable tag: 10.2.0
 License: GNU General Public License v3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -455,6 +455,17 @@ No. Onboarding analytics are local-only (apply/undo/mode views) to improve the e
 On Booster admin pages, WooCommerce managers may see a short, optional announcement from https://booster.io/announcements/booster-admin.json. The fixed HTTPS JSON feed is cached for 24 hours, including failures. Notices expire and can be permanently dismissed per user and announcement ID; edits to the same ID do not reset dismissal. Nothing is shown for an empty or unavailable feed. No remote code is executed. No user, order, license or site-URL data is sent, and links contain no tracking parameters. As with any HTTPS request, the server receives the requesting IP address. Privacy policy: https://booster.io/privacy-policy/.
 
 == Changelog ==
+
+= 10.2.0 - 29/12/2026 =
+* Security: Hardened Product Addons server-side validation and pricing consistency. We recommend updating.
+* Security: Added missing nonce, ownership, and shared-media checks on frontend product image and product management actions.
+* Performance: Switched default session storage to WooCommerce sessions with lazy session initialization so anonymous browsing sends no PHP session cookies and works cleanly with full-page caching (while bypassing cache whenever shopper-specific preferences or IP rules apply).
+* Performance: Replaced dynamic asset cache-busters with stable plugin versions, scoped frontend/admin assets to relevant pages, and replaced the external Wishlist FontAwesome 4.7 CDN with self-hosted inline SVG icons.
+* Performance: Eliminated redundant per-request cron option writes and database schema checks on storefront traffic, isolated admin-only subsystems inside `is_admin()`, memoized option and module checks, and lazy-loaded Guided View editor scripts and WordPress media assets.
+* Performance: Scoped Max Products per User purchase tracking to limited products (with automatic batched historical backfill and HPOS Calculate Data fixes).
+* New (Blocks Parity): Added WooCommerce Checkout Block support for EU VAT Number (with VIES transient caching, Norway skip-country fix, and graceful VAT-included fallback during VIES outages), Cart Abandonment checkout capture and multi-day reminder scheduling, Left to Free Shipping Cart/Checkout Blocks messages, and Multicurrency Cart/Checkout Blocks currency revert.
+* Fixed: Resolved Cart Abandonment "No Discount" coupon creation, day-based cron window, and Cross-Sells cart replacement issues.
+* Note: In Booster Free, the "Show VAT field for EU countries only" option is now consistently enforced as a Plus/Elite feature; Free stores that previously saved it enabled will display the EU VAT field for all billing countries.
 
 = 10.1.0 - 23/12/2026 =
 * New: Guided View, with 11 guided editors covering 16 modules: Payment Gateway Fees & Discounts, PDF Invoicing, Button & Price Labels (Add to Cart, Price Labels, Sale Flash, More Button Labels), Order Numbers, Price by User Role, Wholesale Price, Checkout Custom Fields, Product Addons, Shipping Options, Left to Free Shipping, EU VAT Number, Cart Abandonment and Multicurrency.
@@ -4579,6 +4590,9 @@ On Booster admin pages, WooCommerce managers may see a short, optional announcem
 * Initial Release.
 
 == Upgrade Notice ==
+
+= 10.2.0 =
+Recommended security, performance, and WooCommerce Blocks update. Hardens Product Addons and frontend product management, cuts unnecessary storefront queries and session cookies, and adds Cart/Checkout Blocks support for EU VAT, Cart Abandonment, Free Shipping messages, and Multicurrency revert.
 
 = 10.1.0 =
 Includes a security fix. Your store stays in Classic View with your current settings, and no menus or notices are added. Try Guided View any time to preview changes before shoppers see them.

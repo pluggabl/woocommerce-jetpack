@@ -18,11 +18,9 @@ jQuery(
 		var $shipingcountryInput = $( 'select[name="shipping_country"]' );
 		var $vatParagraph        = $( 'p[id="billing_eu_vat_number_field"]' );
 
-		// Add progress text.
-		if ('yes' == _ajax_object.add_progress_text) {
-			$vatParagraph.append( '<div id="wcj_eu_vat_number_progress"></div>' );
-			var $progressText = $( 'div[id="wcj_eu_vat_number_progress"]' );
-		}
+		// Add progress text container (always create for invalid/unavailable status accessibility).
+		$vatParagraph.append( '<div id="wcj_eu_vat_number_progress" role="status" aria-live="polite"></div>' );
+		var $progressText = $( 'div[id="wcj_eu_vat_number_progress"]' );
 
 		// Initial validate.
 		validateVat();
@@ -88,17 +86,17 @@ jQuery(
 								$vatParagraph.addClass( 'woocommerce-validated' );
 								if ('yes' == _ajax_object.add_progress_text) {
 									$progressText.text( _ajax_object.progress_text_valid );
+								} else {
+									$progressText.text( '' );
 								}
 							} else if ('0' == response.result) {
 								$vatParagraph.addClass( 'woocommerce-invalid' );
-								if ('yes' == _ajax_object.add_progress_text) {
-									$progressText.text( _ajax_object.progress_text_not_valid );
-								}
+								$progressText.text( _ajax_object.progress_text_not_valid );
+							} else if ('2' == response.result) {
+								$progressText.text( _ajax_object.progress_text_validation_failed );
 							} else {
 								$vatParagraph.addClass( 'woocommerce-invalid' );
-								if ('yes' == _ajax_object.add_progress_text) {
-									$progressText.text( _ajax_object.progress_text_validation_failed );
-								}
+								$progressText.text( _ajax_object.progress_text_validation_failed );
 							}
 							$( 'body' ).trigger( 'update_checkout' );
 						},

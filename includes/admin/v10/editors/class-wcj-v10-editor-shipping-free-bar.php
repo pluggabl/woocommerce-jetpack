@@ -183,7 +183,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Shipping_Free_Bar' ) ) :
 				),
 				'cart_enabled'           => array(
 					'goes_live' => true,
-					'impact'    => __( 'Displays the live progress banner inside the Classic Cart totals area.', 'woocommerce-jetpack' ),
+					'impact'    => __( 'Displays the live progress banner inside Classic Cart and Cart Block totals.', 'woocommerce-jetpack' ),
 				),
 				'cart_content'           => array(
 					'goes_live' => true,
@@ -203,7 +203,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Shipping_Free_Bar' ) ) :
 				),
 				'checkout_enabled'       => array(
 					'goes_live' => true,
-					'impact'    => __( 'Displays the remaining-to-free reminder on Classic Checkout.', 'woocommerce-jetpack' ),
+					'impact'    => __( 'Displays the remaining-to-free reminder on Classic Checkout and Checkout Block.', 'woocommerce-jetpack' ),
 				),
 				'bar_enabled'            => array(
 					'goes_live' => true,
@@ -469,7 +469,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Shipping_Free_Bar' ) ) :
 			if ( ! empty( $store_ctx['is_blocks_cart'] ) || ! empty( $store_ctx['is_blocks_checkout'] ) ) {
 				$diagnostics[] = array(
 					'level' => 'info',
-					'text'  => __( 'Block Cart/Checkout detected: Rate-hiding ("Shipping Options") works inside Cart & Checkout Blocks via Store API, while Left to Free Shipping text hooks target Classic Cart/Checkout templates.', 'woocommerce-jetpack' ),
+					'text'  => __( 'Block Cart/Checkout detected: Both Shipping Options and Left to Free Shipping messages now appear inside WooCommerce Cart & Checkout Blocks. Visual progress bars in Blocks are available in Booster Elite (Free and Plus display text messages).', 'woocommerce-jetpack' ),
 				);
 			}
 			if ( ! empty( $store_ctx['has_page_cache'] ) && $is_elite ) {

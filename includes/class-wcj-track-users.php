@@ -93,8 +93,10 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 					add_action( 'add_meta_boxes', array( $this, 'add_http_referer_order_meta_box' ) );
 				}
 				// Cron.
-				add_action( 'init', array( $this, 'track_users_schedule_the_event' ) );
-				add_action( 'admin_init', array( $this, 'track_users_schedule_the_event' ) );
+				if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+					add_action( 'init', array( $this, 'track_users_schedule_the_event' ) );
+				}
+				add_action( 'wcj_version_updated', array( $this, 'track_users_schedule_the_event' ) );
 				add_action( 'wcj_track_users_generate_stats', array( $this, 'track_users_generate_stats_cron' ) );
 				// Orders columns.
 				if (
@@ -199,10 +201,61 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 		 */
 		public function track_users_schedule_the_event() {
 			$event_timestamp = wp_next_scheduled( 'wcj_track_users_generate_stats', array( 'hourly' ) );
-			update_option( 'wcj_track_users_cron_time_schedule', $event_timestamp );
 			if ( ! $event_timestamp ) {
-				wp_schedule_event( time(), 'hourly', 'wcj_track_users_generate_stats', array( 'hourly' ) );
+				$scheduled = wp_schedule_event( time(), 'hourly', 'wcj_track_users_generate_stats', array( 'hourly' ) );
+				if ( true === $scheduled ) {
+					$event_timestamp = wp_next_scheduled( 'wcj_track_users_generate_stats', array( 'hourly' ) );
+				}
 			}
+			wcj_crons_update_schedule_time_option( 'wcj_track_users_cron_time_schedule', $event_timestamp );
+		}
+
+		/**
+		 * Ensure the track users table exists using a persistent version marker to avoid
+		 * running SHOW TABLES LIKE on every frontend AJAX hit and new order.
+		 *
+		 * @since 10.2.0
+		 * @param bool $create_if_missing Whether to create the table if absent.
+		 * @param bool $force_recheck     Bypass cached marker (e.g., after an insert error).
+		 * @return bool True when table is ready.
+		 */
+		protected function ensure_track_users_table( $create_if_missing = false, $force_recheck = false ) {
+			static $table_ready = null;
+			if ( ! $force_recheck && true === $table_ready ) {
+				return true;
+			}
+			if ( ! $force_recheck && '1.0.0' === (string) get_option( 'wcj_track_users_db_version', '' ) ) {
+				$table_ready = true;
+				return true;
+			}
+			global $wpdb;
+			$table_name = $wpdb->prefix . 'wcj_track_users';
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$exists = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) ) === $table_name );
+			if ( ! $exists && $create_if_missing ) {
+				$charset_collate = $wpdb->get_charset_collate();
+				$sql             = "CREATE TABLE $table_name (
+				id int NOT NULL AUTO_INCREMENT,
+				time datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+				country tinytext NOT NULL,
+				state tinytext NOT NULL,
+				ip text NOT NULL,
+				referer text NOT NULL,
+				PRIMARY KEY (id)
+			) $charset_collate;";
+				require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+				dbDelta( $sql );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$exists = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) ) === $table_name );
+			}
+			if ( $exists ) {
+				update_option( 'wcj_track_users_db_version', '1.0.0', false );
+				$table_ready = true;
+				return true;
+			}
+			delete_option( 'wcj_track_users_db_version' );
+			$table_ready = false;
+			return false;
 		}
 
 		/**
@@ -308,7 +361,7 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 			$table_name   = $wpdb->prefix . 'wcj_track_users';
 			$http_referer = 'N/A';
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) ) === $table_name ) {
+			if ( $this->ensure_track_users_table( false ) ) {
 				$user_ip = ( class_exists( 'WC_Geolocation' ) ? WC_Geolocation::get_ip_address() : wcj_get_the_ip() );
 				$result  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->prefix}wcj_track_users WHERE ip = %s ORDER BY time DESC", $user_ip ) );
 				if ( $result ) {
@@ -341,6 +394,7 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 			if ( $wpnonce && isset( $_GET['wcj_delete_track_users_stats'] ) ) {
 				global $wpdb;
 				$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wcj_track_users" );// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
+				delete_option( 'wcj_track_users_db_version' );
 				delete_option( 'wcj_track_users_stats_by_country' );
 				delete_option( 'wcj_track_users_cron_time_last_run' );
 				wp_safe_redirect( remove_query_arg( array( 'wcj_delete_track_users_stats', '_wpnonce' ) ) );
@@ -518,22 +572,12 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 			}
 			$user_ip = sanitize_text_field( wp_unslash( $_POST['wcj_user_ip'] ) );
 			global $wpdb;
-			$table_name = $wpdb->prefix . 'wcj_track_users';
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table_name ) ) !== $table_name ) {// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				// Create DB table.
-				$charset_collate = $wpdb->get_charset_collate();
-				$sql             = "CREATE TABLE $table_name (
-				id int NOT NULL AUTO_INCREMENT,
-				time datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
-				country tinytext NOT NULL,
-				state tinytext NOT NULL,
-				ip text NOT NULL,
-				referer text NOT NULL,
-				PRIMARY KEY (id)
-			) $charset_collate;";
-				require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-				dbDelta( $sql );
-			} else {
+			$table_name   = $wpdb->prefix . 'wcj_track_users';
+			$was_existing = ( '1.0.0' === (string) get_option( 'wcj_track_users_db_version', '' ) );
+			if ( ! $this->ensure_track_users_table( true ) ) {
+				die();
+			}
+			if ( $was_existing ) {
 				// Check if already tracked recently.
 				$time_expired = gmdate( 'Y-m-d H:i:s', strtotime( '-1 day', wcj_get_timestamp_date_from_gmt() ) );
 				$result       = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->prefix}wcj_track_users WHERE ip = %s AND time > %s", $user_ip, $time_expired ) );// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -548,17 +592,18 @@ if ( ! class_exists( 'WCJ_Track_Users' ) ) :
 			) );
 			// HTTP referrer.
 			$http_referer = ( isset( $_POST['wcj_http_referer'] ) ? sanitize_text_field( wp_unslash( $_POST['wcj_http_referer'] ) ) : 'N/A' );
-			// Add row to DB table.
-			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-				$table_name,
-				array(
-					'time'    => current_time( 'mysql' ),
-					'country' => $location['country'],
-					'state'   => $location['state'],
-					'ip'      => $user_ip,
-					'referer' => $http_referer,
-				)
+			$row_data     = array(
+				'time'    => current_time( 'mysql' ),
+				'country' => $location['country'],
+				'state'   => $location['state'],
+				'ip'      => $user_ip,
+				'referer' => $http_referer,
 			);
+			// Add row to DB table; if table was externally dropped, recreate once and retry.
+			$inserted = $wpdb->insert( $table_name, $row_data ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			if ( false === $inserted && $this->ensure_track_users_table( true, true ) ) {
+				$wpdb->insert( $table_name, $row_data ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			}
 			die();
 		}
 	}

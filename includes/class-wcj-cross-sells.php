@@ -93,7 +93,7 @@ if ( ! class_exists( 'WCJ_Cross_Sells' ) ) :
 				}
 				if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_cross_sells_replace_with_cross_sells', 'no' ) ) ) {
 					add_filter( 'woocommerce_product_add_to_cart_url', array( $this, 'replace_with_cross_sells_to_url' ), PHP_INT_MAX, 2 );
-					add_action( 'woocommerce_cart_loaded_from_session', array( $this, 'remove_from_cart_by_product_id' ) );
+					add_action( 'woocommerce_add_to_cart', array( $this, 'remove_from_cart_by_product_id' ), 10, 6 );
 				}
 			}
 		}
@@ -137,24 +137,28 @@ if ( ! class_exists( 'WCJ_Cross_Sells' ) ) :
 		/**
 		 * Remove_from_cart_by_product_id.
 		 *
-		 * @version 5.6.8
+		 * Runs on woocommerce_add_to_cart without premature redirect/exit so WooCommerce completes cart persistence.
+		 *
+		 * @version 10.2.0
 		 * @since   3.9.0
-		 * @todo    [dev] AJAX
+		 * @param string $added_cart_item_key Newly added cart item key.
+		 * @param int    $added_product_id    Newly added product ID.
 		 */
-		public function remove_from_cart_by_product_id() {
+		public function remove_from_cart_by_product_id( $added_cart_item_key = '', $added_product_id = 0 ) {
 			$_cart   = WC()->cart;
 			$wpnonce = isset( $_GET['wcj-remove-from-cart-nonce'] ) ? wp_verify_nonce( sanitize_key( $_GET['wcj-remove-from-cart-nonce'] ), 'wcj-remove-from-cart' ) : false;
-			if ( isset( $_GET['wcj-remove-from-cart'] ) && $wpnonce ) {
-				if ( isset( $_cart ) ) {
-					$product_ids_to_remove = explode( ',', sanitize_text_field( wp_unslash( $_GET['wcj-remove-from-cart'] ) ) );
-					foreach ( $_cart->get_cart() as $cart_item_key => $values ) {
-						if ( in_array( $values['product_id'], $product_ids_to_remove, true ) ) {
-							$_cart->remove_cart_item( $cart_item_key );
-						}
+			if ( isset( $_GET['wcj-remove-from-cart'] ) && $wpnonce && isset( $_cart ) ) {
+				$product_ids_to_remove = array_map( 'absint', explode( ',', sanitize_text_field( wp_unslash( $_GET['wcj-remove-from-cart'] ) ) ) );
+				$added_product_id      = absint( $added_product_id );
+				foreach ( $_cart->get_cart() as $cart_item_key => $values ) {
+					if ( '' !== $added_cart_item_key && $cart_item_key === $added_cart_item_key ) {
+						continue;
+					}
+					$item_product_id = isset( $values['product_id'] ) ? absint( $values['product_id'] ) : 0;
+					if ( $item_product_id > 0 && $item_product_id !== $added_product_id && in_array( $item_product_id, $product_ids_to_remove, true ) ) {
+						$_cart->remove_cart_item( $cart_item_key );
 					}
 				}
-				wp_safe_redirect( remove_query_arg( array( 'wcj-remove-from-cart', 'wcj-remove-from-cart-nonce' ) ) );
-				exit;
 			}
 		}
 
