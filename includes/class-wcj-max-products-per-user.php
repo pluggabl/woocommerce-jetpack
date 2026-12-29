@@ -466,7 +466,7 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 			}
 			if ( 'running' === $status['state'] ) {
 				printf(
-					'<div class="notice notice-info"><p>%s</p></div>',
+					'<div class="notice notice-info inline"><p>%s</p></div>',
 					esc_html(
 						sprintf(
 							/* translators: %s: product title */
@@ -477,7 +477,7 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 				);
 			} elseif ( 'done' === $status['state'] ) {
 				printf(
-					'<div class="notice notice-success is-dismissible"><p>%s</p></div>',
+					'<div class="notice notice-success inline is-dismissible"><p>%s</p></div>',
 					esc_html(
 						sprintf(
 							/* translators: 1: product title, 2: processed order count */

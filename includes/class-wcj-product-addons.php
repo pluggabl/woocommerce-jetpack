@@ -52,6 +52,13 @@ if ( ! class_exists( 'WCJ_Product_Addons' ) ) :
 		protected $is_calculating_addon_price = false;
 
 		/**
+		 * Server-validated extra addon price map keyed by WC_Product instance (avoids PHP 8.2+ dynamic properties).
+		 *
+		 * @var WeakMap|array|null
+		 */
+		protected $server_extra_prices = null;
+
+		/**
 		 * Constructor.
 		 *
 		 * @version 6.0.0
@@ -1368,6 +1375,47 @@ if ( ! class_exists( 'WCJ_Product_Addons' ) ) :
 		}
 
 		/**
+		 * Store a server-validated addon extra price for a WC_Product instance without dynamic properties.
+		 *
+		 * @since 10.2.0
+		 * @param object $product     Product object.
+		 * @param float  $extra_price Validated extra price in store base currency.
+		 * @return void
+		 */
+		protected function set_product_server_extra_price( $product, $extra_price ) {
+			if ( ! is_object( $product ) ) {
+				return;
+			}
+			if ( null === $this->server_extra_prices ) {
+				$this->server_extra_prices = class_exists( 'WeakMap' ) ? new WeakMap() : array();
+			}
+			if ( $this->server_extra_prices instanceof WeakMap ) {
+				$this->server_extra_prices[ $product ] = (float) $extra_price;
+			} else {
+				// Keep a reference on PHP 7.4 so spl_object_id() cannot be recycled onto an unrelated product.
+				$this->server_extra_prices[ spl_object_id( $product ) ] = array( $product, (float) $extra_price );
+			}
+		}
+
+		/**
+		 * Read a stored server-validated addon extra price for a WC_Product instance.
+		 *
+		 * @since 10.2.0
+		 * @param object $product Product object.
+		 * @return float|null
+		 */
+		protected function get_product_server_extra_price( $product ) {
+			if ( ! is_object( $product ) || null === $this->server_extra_prices ) {
+				return null;
+			}
+			if ( $this->server_extra_prices instanceof WeakMap ) {
+				return isset( $this->server_extra_prices[ $product ] ) ? $this->server_extra_prices[ $product ] : null;
+			}
+			$oid = spl_object_id( $product );
+			return array_key_exists( $oid, $this->server_extra_prices ) ? $this->server_extra_prices[ $oid ][1] : null;
+		}
+
+		/**
 		 * Change_price.
 		 *
 		 * Applies server-validated addon delta after base/multicurrency/role pricing so
@@ -1385,8 +1433,9 @@ if ( ! class_exists( 'WCJ_Product_Addons' ) ) :
 			}
 			$this->is_calculating_addon_price = true;
 			try {
-				if ( isset( $_product->wcj_pa_server_extra_price ) && is_numeric( $_product->wcj_pa_server_extra_price ) ) {
-					$extra = (float) $_product->wcj_pa_server_extra_price;
+				$server_extra = $this->get_product_server_extra_price( $_product );
+				if ( null !== $server_extra ) {
+					$extra = (float) $server_extra;
 					if ( 0.0 !== $extra ) {
 						$price = (float) $price + (float) $this->maybe_convert_currency( $extra, $_product );
 					}
@@ -1457,11 +1506,11 @@ if ( ! class_exists( 'WCJ_Product_Addons' ) ) :
 				$cart_item['wcj_pa_extra_price']     = $extra_price;
 				$raw_base                            = $cart_item['data']->get_data();
 				$base_price                          = isset( $raw_base['price'] ) && is_numeric( $raw_base['price'] ) ? (float) $raw_base['price'] : 0.0;
-				$cart_item['wcj_pa_total_extra_price']   = $base_price + $extra_price;
-				$cart_item['data']->wcj_pa_server_extra_price = $extra_price;
+				$cart_item['wcj_pa_total_extra_price'] = $base_price + $extra_price;
+				$this->set_product_server_extra_price( $cart_item['data'], $extra_price );
 			} else {
 				unset( $cart_item['wcj_pa_selected_addons'], $cart_item['wcj_pa_extra_price'], $cart_item['wcj_pa_total_extra_price'] );
-				$cart_item['data']->wcj_pa_server_extra_price = 0.0;
+				$this->set_product_server_extra_price( $cart_item['data'], 0.0 );
 			}
 
 			return $cart_item;

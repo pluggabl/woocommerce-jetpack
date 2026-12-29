@@ -200,7 +200,7 @@ if ( ! class_exists( 'WCJ_General' ) ) :
 				'wcj_session_type_migration'
 			);
 
-			echo '<div class="notice notice-info"><p>';
+			echo '<div class="notice notice-info inline"><p>';
 			echo esc_html__( 'Your store uses PHP sessions. WooCommerce sessions work better with page caching. Switching resets shoppers\' current currency and country choices.', 'woocommerce-jetpack' );
 			echo ' <a class="button button-primary button-small" href="' . esc_url( $switch_url ) . '">' . esc_html__( 'Switch now', 'woocommerce-jetpack' ) . '</a>';
 			echo ' <a class="button button-secondary button-small" href="' . esc_url( $keep_url ) . '">' . esc_html__( 'Keep PHP sessions', 'woocommerce-jetpack' ) . '</a>';
