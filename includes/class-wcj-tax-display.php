@@ -73,13 +73,13 @@ if ( ! class_exists( 'WCJ_Tax_Display' ) ) :
 		 * @since   3.2.4
 		 */
 		public function tax_display_toggle_param() {
-			wcj_session_maybe_start();
-			$wpnonce = isset( $_REQUEST['wcj-button-toggle-tax-display-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj-button-toggle-tax-display-nonce'] ), 'wcj_button_toggle_tax_display' ) : false;
-			if ( $wpnonce && isset( $_REQUEST['wcj_button_toggle_tax_display'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Low-risk storefront tax display preference toggle (works on cached pages).
+			if ( isset( $_REQUEST['wcj_button_toggle_tax_display'] ) ) {
 				$session_value = wcj_session_get( 'wcj_toggle_tax_display' );
-				$current_value = ( '' === $session_value ? wcj_get_option( 'woocommerce_tax_display_shop', 'excl' ) : $session_value );
-				$current_value = '' === $session_value || null === $session_value ? get_option( 'woocommerce_tax_display_shop' ) : $current_value;
+				$current_value = ( '' === $session_value || null === $session_value ) ? get_option( 'woocommerce_tax_display_shop', 'excl' ) : $session_value;
 				wcj_session_set( 'wcj_toggle_tax_display', ( 'incl' === $current_value ? 'excl' : 'incl' ) );
+			} elseif ( null !== wcj_session_get( 'wcj_toggle_tax_display' ) ) {
+				wcj_send_nocache_for_dynamic_output();
 			}
 		}
 

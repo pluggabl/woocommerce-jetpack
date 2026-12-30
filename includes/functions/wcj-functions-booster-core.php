@@ -110,18 +110,85 @@ if ( ! function_exists( 'wcj_check_modules_by_user_roles' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wcj_reset_module_enabled_cache' ) ) {
+	/**
+	 * Reset request-level memoization cache for wcj_is_module_enabled().
+	 *
+	 * @since 10.2.0
+	 * @param string|null $option_name Optional changed option name.
+	 * @return void
+	 */
+	function wcj_reset_module_enabled_cache( $option_name = null ) {
+		if ( null === $option_name || 0 === strpos( (string) $option_name, 'wcj_' ) ) {
+			$GLOBALS['wcj_module_enabled_cache'] = array();
+		}
+	}
+}
+
 if ( ! function_exists( 'wcj_is_module_enabled' ) ) {
 	/**
 	 * Wcj_is_module_enabled.
 	 *
-	 * @version 4.3.0
+	 * Memoizes module enablement per request (invalidated on wcj_* option changes, user switches, and blog switches).
+	 *
+	 * @version 10.2.0
 	 * @since   2.4.0
 	 * @return  boolean
-	 * @param int $module_id Get Module id.
+	 * @param string $module_id Get Module id.
 	 */
 	function wcj_is_module_enabled( $module_id ) {
-		return ( 'modules_by_user_roles' !== $module_id && wcj_is_module_enabled( 'modules_by_user_roles' ) && ! wcj_is_rest() && ! wcj_check_modules_by_user_roles( $module_id ) ?
-			false : ( 'yes' === wcj_get_option( 'wcj_' . $module_id . '_enabled', 'no' ) ) );
+		static $hooks_registered = false;
+		if ( ! $hooks_registered && function_exists( 'add_action' ) ) {
+			$hooks_registered = true;
+			add_action( 'updated_option', 'wcj_reset_module_enabled_cache', 10, 1 );
+			add_action( 'added_option', 'wcj_reset_module_enabled_cache', 10, 1 );
+			add_action( 'deleted_option', 'wcj_reset_module_enabled_cache', 10, 1 );
+			add_action(
+				'set_current_user',
+				static function () {
+					wcj_reset_module_enabled_cache( null );
+				}
+			);
+			add_action(
+				'switch_blog',
+				static function () {
+					wcj_reset_module_enabled_cache( null );
+				}
+			);
+		}
+
+		$module_id = sanitize_key( (string) $module_id );
+		if ( '' === $module_id ) {
+			return false;
+		}
+
+		$option_name = 'wcj_' . $module_id . '_enabled';
+		$has_filter  = function_exists( 'has_filter' ) && has_filter( $option_name );
+
+		$roles_enabled = false;
+		if ( 'modules_by_user_roles' !== $module_id ) {
+			$roles_enabled = wcj_is_module_enabled( 'modules_by_user_roles' );
+		}
+
+		$blog_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		$user_key  = $roles_enabled ? ( ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ) . '|' . ( wcj_is_rest() ? '1' : '0' ) ) : '0';
+		$cache_key = $blog_id . '|' . $module_id . '|' . $user_key;
+
+		if ( ! $has_filter && isset( $GLOBALS['wcj_module_enabled_cache'][ $cache_key ] ) ) {
+			return $GLOBALS['wcj_module_enabled_cache'][ $cache_key ];
+		}
+
+		if ( 'modules_by_user_roles' !== $module_id && $roles_enabled && ! wcj_is_rest() && ! wcj_check_modules_by_user_roles( $module_id ) ) {
+			$result = false;
+		} else {
+			$result = ( 'yes' === wcj_get_option( $option_name, 'no' ) );
+		}
+
+		if ( ! $has_filter ) {
+			$GLOBALS['wcj_module_enabled_cache'][ $cache_key ] = $result;
+		}
+
+		return $result;
 	}
 }
 
@@ -129,21 +196,21 @@ if ( ! function_exists( 'wcj_is_store_api_request' ) ) {
 	/**
 	 * Detects WooCommerce Store API requests without relying on checkout globals.
 	 *
-	 * This is request scoped and intentionally does not persist cart or customer data.
+	 * Never caches a negative result before REST_REQUEST / parse_request is determined.
 	 *
-	 * @version 8.3.0
+	 * @version 10.2.0
 	 * @since   8.3.0
 	 * @return bool
 	 */
 	function wcj_is_store_api_request() {
 		static $is_store_api = null;
-		if ( null !== $is_store_api ) {
-			return $is_store_api;
+		if ( true === $is_store_api ) {
+			return true;
 		}
-		if ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) {
-			$is_store_api = false;
-			return $is_store_api;
+		if ( false === $is_store_api && ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || did_action( 'parse_request' ) ) ) {
+			return false;
 		}
+
 		$route = '';
 		if ( isset( $GLOBALS['wp']->query_vars['rest_route'] ) ) {
 			$route = sanitize_text_field( wp_unslash( $GLOBALS['wp']->query_vars['rest_route'] ) );
@@ -152,10 +219,19 @@ if ( ! function_exists( 'wcj_is_store_api_request' ) ) {
 		}
 		if ( 0 === strpos( ltrim( $route, '/' ), 'wc/store/' ) ) {
 			$is_store_api = true;
-			return $is_store_api;
+			return true;
 		}
-		$uri          = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-		$is_store_api = false !== strpos( $uri, '/wc/store/' );
-		return $is_store_api;
+
+		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
+		if ( false !== strpos( $path, '/wc/store/' ) ) {
+			$is_store_api = true;
+			return true;
+		}
+
+		if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || did_action( 'parse_request' ) ) {
+			$is_store_api = false;
+		}
+		return false;
 	}
 }

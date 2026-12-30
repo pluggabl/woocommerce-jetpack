@@ -174,7 +174,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 				),
 				'trigger_time_type' => array(
 					'sends_emails' => true,
-					'impact'       => __( 'Changes the delay unit (Minutes or Hours) evaluated against queued carts.', 'woocommerce-jetpack' ),
+					'impact'       => __( 'Changes the delay unit (Minutes, Hours, or Days) evaluated against queued carts.', 'woocommerce-jetpack' ),
 				),
 				'subject'           => array(
 					'sends_emails' => true,
@@ -182,7 +182,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 				),
 				'body'              => array(
 					'sends_emails' => true,
-					'impact'       => __( 'Sent as HTML email body to customers who abandoned checkout today.', 'woocommerce-jetpack' ),
+					'impact'       => __( 'Sent as HTML email body to customers who abandoned checkout.', 'woocommerce-jetpack' ),
 				),
 				'discount_type'     => array(
 					'sends_emails' => true,
@@ -239,10 +239,18 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
 			if ( $exists ) {
-				$today = gmdate( 'Y-m-d' );
+				$now_ts           = (int) current_time( 'timestamp' );
+				$lookback_days    = max( 1, (int) apply_filters( 'wcj_cart_abandonment_lookback_days', 30 ) );
+				$lookback_start   = gmdate( 'Y-m-d H:i:s', $now_ts - ( $lookback_days * DAY_IN_SECONDS ) );
+				$today_start      = gmdate( 'Y-m-d 00:00:00', $now_ts );
+				$extended_since   = (string) get_option( 'wcj_ca_extended_window_since', '' );
+				$effective_cutoff = ( '' !== $extended_since && $extended_since > $lookback_start ) ? $extended_since : $lookback_start;
+				if ( $today_start < $effective_cutoff ) {
+					$effective_cutoff = $today_start;
+				}
 				// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 				$pending_today = (int) $wpdb->get_var(
-					$wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE order_status != %s AND DATE(`time`) = %s", 'recovered', $today )
+					$wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE order_status != %s AND `time` >= %s", 'recovered', $effective_cutoff )
 				);
 				$total_rows = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}`" );
 				// phpcs:enable
@@ -315,30 +323,18 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 					'text'  => __( 'DISABLE_WP_CRON is true: Reminder emails will NOT send automatically unless a system cron calls wp-cron.php every 15 minutes.', 'woocommerce-jetpack' ),
 				);
 			}
-			if ( ! empty( $store_ctx['is_blocks_checkout'] ) ) {
-				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Checkout Block detected: Cart Abandonment captures billing emails via Classic Checkout JS hooks and will not capture typed emails on the WooCommerce Checkout Block.', 'woocommerce-jetpack' ),
-				);
-			}
 			if ( empty( $store_ctx['has_smtp_plugin'] ) ) {
 				$diagnostics[] = array(
 					'level' => 'info',
 					'text'  => __( 'No dedicated SMTP plugin detected (such as WP Mail SMTP or FluentSMTP). Server PHP mail() often lands in spam; configure SMTP for reliable recovery delivery.', 'woocommerce-jetpack' ),
 				);
 			}
-			if ( 'day' === $unit && $tpl_enabled ) {
-				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Current delay unit is "Day": Booster\'s cron only checks carts captured today (UTC), so a 1-day delay crosses midnight and never sends. Switch to Minutes or Hours.', 'woocommerce-jetpack' ),
-				);
-			}
 			if ( $queue['pending_today'] > 0 ) {
 				$diagnostics[] = array(
 					'level' => 'warning',
 					'text'  => sprintf(
-						/* translators: %d: Number of carts captured today */
-						__( '%d unrecovered checkout cart(s) captured today (UTC) could receive reminders within 15 minutes of publishing.', 'woocommerce-jetpack' ),
+						/* translators: %d: Number of unrecovered carts in the active lookback window */
+						__( '%d unrecovered checkout cart(s) in the active recovery window could receive reminders within 15 minutes of publishing.', 'woocommerce-jetpack' ),
 						$queue['pending_today']
 					),
 				);
@@ -495,14 +491,6 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 				);
 			}
 
-			if ( 'day' === $draft['trigger_time_type'] && ( isset( $changed_map['trigger_time_type'] ) || isset( $changed_map['template_enabled'] ) || empty( $live['template_enabled'] ) ) ) {
-				return new WP_Error(
-					'wcj_v10_ca_day_trap',
-					__( '"Day" delays never send because Booster scans carts captured on the current UTC date only. Use Minutes or Hours (for example 60 minutes or 4 hours).', 'woocommerce-jetpack' ),
-					array( 'status' => 400 )
-				);
-			}
-
 			if ( $is_elite && in_array( $draft['discount_type'], array( 'percent', 'fixed_cart' ), true ) ) {
 				$amt = (float) $draft['discount_amount'];
 				if ( $amt <= 0 ) {
@@ -543,7 +531,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_Cart_Abandonment' ) ) :
 				$active     = ! empty( $cfg['enabled'] ) && ! empty( $cfg['template_enabled'] );
 				$delay_num  = max( 1, (int) $cfg['trigger_time'] );
 				$unit       = (string) $cfg['trigger_time_type'];
-				$unit_label = 'minute' === $unit ? 'min' : ( 'hour' === $unit ? 'hr' : 'day (never fires)' );
+				$unit_label = 'minute' === $unit ? 'min' : ( 'hour' === $unit ? 'hr' : 'day' );
 				$delay_txt  = 'T + ' . $delay_num . ' ' . $unit_label;
 
 				$coupon_str = '';

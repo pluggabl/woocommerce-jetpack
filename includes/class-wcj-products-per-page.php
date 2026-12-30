@@ -60,9 +60,6 @@ if ( ! class_exists( 'WCJ_Products_Per_Page' ) ) :
 
 			if ( $this->is_enabled() ) {
 				$this->products_per_page_saving_method = wcj_get_option( 'wcj_products_per_page_saving_method', 'cookie' );
-				if ( 'session' === ( $this->products_per_page_saving_method ) ) {
-					add_action( 'init', 'wcj_session_maybe_start' );
-				}
 				add_filter( 'loop_shop_per_page', array( $this, 'set_products_per_page_number' ), PHP_INT_MAX );
 				add_filter( 'option_et_divi', array( $this, 'set_products_per_page_number_on_divi' ), PHP_INT_MAX );
 				$position_hooks = wcj_get_option( 'wcj_products_per_page_position', array( 'woocommerce_before_shop_loop' ) );
@@ -205,7 +202,11 @@ if ( ! class_exists( 'WCJ_Products_Per_Page' ) ) :
 		public function get_saved_products_per_page_number() {
 			switch ( $this->products_per_page_saving_method ) {
 				case 'session':
-					return wcj_session_get( 'wcj_products_per_page', false );
+					$saved = wcj_session_get( 'wcj_products_per_page', false );
+					if ( false !== $saved && null !== $saved && '' !== $saved ) {
+						wcj_send_nocache_for_dynamic_output();
+					}
+					return $saved;
 				default: // 'cookie'
 					return ( isset( $_COOKIE['wcj_products_per_page'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['wcj_products_per_page'] ) ) : false );
 			}

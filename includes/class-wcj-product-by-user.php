@@ -245,15 +245,17 @@ if ( ! class_exists( 'WCJ_Product_By_User' ) ) :
 			if ( 0 === $user_ID ) {
 				return;
 			}
-			$edit_wpnonce   = isset( $_REQUEST['wcj_edit_product-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_edit_product-nonce'] ), 'wcj_edit_product' ) : false;
-			$delete_wpnonce = isset( $_REQUEST['wcj_delete_product-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_delete_product-nonce'] ), 'wcj_delete_product' ) : false;
-			if ( $delete_wpnonce && isset( $_GET['wcj_delete_product'] ) ) {
-				$product_id     = sanitize_text_field( wp_unslash( $_GET['wcj_delete_product'] ) );
-				$post_author_id = get_post_field( 'post_author', $product_id );
-				if ( (string) $user_ID !== $post_author_id ) {
-					echo '<p>' . esc_html__( 'Wrong user ID!', 'woocommerce-jetpack' ) . '</p>';
-				} else {
-					wp_delete_post( $product_id, true );
+			$edit_wpnonce = isset( $_REQUEST['wcj_edit_product-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_edit_product-nonce'] ), 'wcj_edit_product' ) : false;
+			if ( isset( $_GET['wcj_delete_product'] ) ) {
+				$product_id     = absint( wp_unslash( $_GET['wcj_delete_product'] ) );
+				$delete_wpnonce = ( $product_id > 0 && isset( $_REQUEST['wcj_delete_product-nonce'] ) ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_delete_product-nonce'] ), 'wcj_delete_product_' . $product_id ) : false;
+				if ( $delete_wpnonce && 'product' === get_post_type( $product_id ) ) {
+					$post_author_id = (int) get_post_field( 'post_author', $product_id );
+					if ( (int) $user_ID !== $post_author_id ) {
+						echo '<p>' . esc_html__( 'Wrong user ID!', 'woocommerce-jetpack' ) . '</p>';
+					} else {
+						wp_delete_post( $product_id, true );
+					}
 				}
 			}
 			if ( $edit_wpnonce && isset( $_GET['wcj_edit_product'] ) ) {
@@ -322,7 +324,7 @@ if ( ! class_exists( 'WCJ_Product_By_User' ) ) :
 							add_query_arg(
 								array(
 									'wcj_delete_product' => $_product_id,
-									'wcj_delete_product-nonce' => wp_create_nonce( 'wcj_delete_product' ),
+									'wcj_delete_product-nonce' => wp_create_nonce( 'wcj_delete_product_' . absint( $_product_id ) ),
 								),
 								remove_query_arg( array( 'wcj_edit_product_image_delete', 'wcj_edit_product', 'wcj_edit_product-nonce' ) )
 							)

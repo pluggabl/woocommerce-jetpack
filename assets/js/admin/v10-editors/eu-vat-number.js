@@ -25,7 +25,7 @@
         <div class="wcj-v10-ba-content" ${isAfter ? '' : 'inert'}>
           <div class="wcj-v10-sheet">
             <div style="font-size:12px;font-weight:700;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #e2e4e7;">
-              Classic Checkout &bull; Billing Details
+              Checkout (Classic &amp; Blocks) &bull; Billing / Contact Details
             </div>
             ${box.show_field
               ? `<div style="margin-bottom:10px;padding:8px 10px;border:1px dashed #0073aa;border-radius:8px;background:#f6f9fc;">
@@ -327,9 +327,9 @@
         } else if (scenario === 'vies_down') {
           viesStatus = 'unavailable';
           taxExempt = false;
+          checkoutOk = true;
           if (validate) {
-            checkoutOk = false;
-            notice = 'VIES unreachable: Checkout blocks EU order unless Validate is turned off or buyer clears VAT.';
+            notice = "We couldn't verify this VAT number right now. You can order with VAT included, or try again in a few minutes.";
           } else {
             notice = 'Validation Off: standard VAT charged despite VIES outage.';
           }

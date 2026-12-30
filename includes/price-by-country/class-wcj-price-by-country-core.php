@@ -81,22 +81,22 @@ if ( ! class_exists( 'WCJ_Price_By_Country_Core' ) ) :
 		 * @since   2.9.0
 		 */
 		public function init() {
-			wcj_session_maybe_start();
-			if ( isset( $_POST['wcj-country'] ) && '' !== $_POST['wcj-country'] ) {
-				$wpnonce = isset( $_REQUEST['wcj-country-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj-country-nonce'] ), 'wcj-country' ) : false;
-			} else {
-				$wpnonce = true;
+			// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Low-risk storefront country preference validated strictly against country code allowlist (works on cached pages).
+			$req_country = '';
+			if ( isset( $_REQUEST['wcj-country'] ) && '' !== $_REQUEST['wcj-country'] ) {
+				$req_country = strtoupper( sanitize_text_field( wp_unslash( $_REQUEST['wcj-country'] ) ) );
+			} elseif ( isset( $_REQUEST['wcj_country_selector'] ) && '' !== $_REQUEST['wcj_country_selector'] ) {
+				$req_country = strtoupper( sanitize_text_field( wp_unslash( $_REQUEST['wcj_country_selector'] ) ) );
 			}
-			$country     = isset( $_REQUEST['wcj-country'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['wcj-country'] ) ) : '';
-			$req_country = null;
-			if ( $wpnonce && ! empty( $country ) ) {
-				$req_country = $country;
-			} elseif ( isset( $_REQUEST['wcj_country_selector'] ) && ! empty( $_REQUEST['wcj_country_selector'] ) ) {
-				$req_country = sanitize_text_field( wp_unslash( $_REQUEST['wcj_country_selector'] ) );
-			}
-			if ( ! empty( $req_country ) ) {
-				wcj_session_set( 'wcj-country', $req_country );
-				do_action( 'wcj_price_by_country_set_country', $req_country, $this->get_currency_by_country( $req_country ) );
+			// phpcs:enable
+			if ( '' !== $req_country ) {
+				$all_countries = function_exists( 'wcj_get_countries' ) ? wcj_get_countries() : array();
+				if ( array_key_exists( $req_country, $all_countries ) ) {
+					wcj_session_set( 'wcj-country', $req_country );
+					do_action( 'wcj_price_by_country_set_country', $req_country, $this->get_currency_by_country( $req_country ) );
+				}
+			} elseif ( null !== wcj_session_get( 'wcj-country' ) ) {
+				wcj_send_nocache_for_dynamic_output();
 			}
 		}
 
@@ -138,12 +138,20 @@ if ( ! class_exists( 'WCJ_Price_By_Country_Core' ) ) :
 		 * @since   2.9.0
 		 */
 		public function maybe_init_customer_country_by_ip() {
-			if ( 'by_ip_then_by_user_selection' === get_option( 'wcj_price_by_country_customer_country_detection_method', 'by_ip' ) ) {
+			$detection_method = get_option( 'wcj_price_by_country_customer_country_detection_method', 'by_ip' );
+			if ( in_array( $detection_method, array( 'by_ip', 'by_ip_then_by_user_selection' ), true ) ) {
+				wcj_send_nocache_for_dynamic_output();
+			}
+			if ( 'by_ip_then_by_user_selection' === $detection_method ) {
 				if ( null === wcj_session_get( 'wcj-country' ) ) {
 					$country = $this->get_customer_country_by_ip();
 					if ( null !== $country && '' !== $country ) {
-						wcj_session_set( 'wcj-country', $country );
-						do_action( 'wcj_price_by_country_set_country', $country, $this->get_currency_by_country( $country ) );
+						// Keep IP-derived country and currency in request scope without forcing a session cookie on anonymous visitors.
+						wcj_session_request_overlay( 'set', 'wcj-country', $country );
+						$currency = $this->get_currency_by_country( $country );
+						if ( ! empty( $currency ) && 'yes' === wcj_get_option( 'wcj_multicurrency_compatibility_price_by_country_module', 'no' ) ) {
+							wcj_session_request_overlay( 'set', 'wcj-currency', $currency );
+						}
 					}
 				}
 			}
@@ -854,7 +862,7 @@ if ( ! class_exists( 'WCJ_Price_By_Country_Core' ) ) :
 						return $price;
 					}
 				}
-				$do_save         = 'yes' === get_option( 'wcj_price_by_country_save_prices', 'no' );
+				$do_save         = empty( $GLOBALS['wcj_pa_converting_addon_price'] ) && ( 'yes' === get_option( 'wcj_price_by_country_save_prices', 'no' ) );
 				$_current_filter = current_filter();
 				if ( empty( $_current_filter ) ) {
 					$_current_filter = 'wcj_filter__none';
@@ -863,7 +871,9 @@ if ( ! class_exists( 'WCJ_Price_By_Country_Core' ) ) :
 					return w_c_j()->all_modules['price_by_country']->calculated_products_prices[ wcj_get_product_id( $product ) ][ $_current_filter ];
 				}
 				$new_price = wcj_price_by_country( $price, $product, $group_id );
-				w_c_j()->all_modules['price_by_country']->calculated_products_prices[ wcj_get_product_id( $product ) ][ $_current_filter ] = $new_price;
+				if ( empty( $GLOBALS['wcj_pa_converting_addon_price'] ) ) {
+					w_c_j()->all_modules['price_by_country']->calculated_products_prices[ wcj_get_product_id( $product ) ][ $_current_filter ] = $new_price;
+				}
 
 				if ( wcj_is_plugin_activated( 'b2b', 'b2bking.php' ) ) {
 

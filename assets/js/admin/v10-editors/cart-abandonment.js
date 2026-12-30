@@ -54,7 +54,7 @@
               <span class="wcj-v10-badge">T + 0</span>
             </div>
             <div class="wcj-v10-timeline-node ${box.active ? 'is-active' : ''}">
-              <span>Email #${esc(draft.template_index || 1)}: ${esc(box.active ? 'Scheduled (same UTC day)' : 'Off')}</span>
+              <span>Email #${esc(draft.template_index || 1)}: ${esc(box.active ? 'Scheduled' : 'Off')}</span>
               <span class="wcj-v10-badge ${box.active ? 'is-on' : ''}">${esc(box.delay_text || 'Off')}</span>
             </div>
             ${!isElite && isAfter && showSampleSeq ? `
@@ -190,9 +190,6 @@
       if (Number(draft.trigger_time || 0) < 1) {
         return 'Send delay must be at least 1 minute.';
       }
-      if (draft.trigger_time_type === 'day') {
-        return '"Day" delays never send because Booster checks today\'s carts (UTC) only. Switch to Minutes or Hours.';
-      }
       if (isElite && ['percent', 'fixed_cart'].includes(draft.discount_type)) {
         const amt = Number(draft.discount_amount || 0);
         if (amt <= 0) {
@@ -208,7 +205,7 @@
     getSendsEmailsNote(draft, meta) {
       const pending = Number((meta && meta.pending_today) || 0);
       return pending > 0
-        ? `Sends real recovery emails via WP-Cron (${pending} unrecovered cart(s) captured today could be emailed soon). Emails already sent cannot be recalled.`
+        ? `Sends real recovery emails via WP-Cron (${pending} unrecovered cart(s) in the active window could be emailed soon). Emails already sent cannot be recalled.`
         : 'Sends real recovery emails to customers via WP-Cron every 15 minutes. Emails already sent cannot be recalled by Undo or Turn Off Now.';
     },
 
@@ -244,7 +241,7 @@
         </div>
         ${deps.renderPresetsHtml('cart_abandonment')}
         <div class="wcj-v10-calm-note" style="margin-bottom:12px;">
-          Tracks carts on Classic Checkout once a shopper types billing email &amp; phone, and automatically cancels reminders when the order is placed.
+          Tracks carts on Classic &amp; Block Checkout once a shopper enters their billing email, and automatically cancels reminders when the order is placed.
         </div>
         ${isElite && nav.length > 1
           ? `<div class="wcj-v10-field">
@@ -266,11 +263,11 @@
             <input id="wcj-ca-time" type="number" min="1" data-field="trigger_time" value="${esc(draft.trigger_time)}" />
           </div>
           <div class="wcj-v10-field">
-            <label for="wcj-ca-unit">Time Unit (UTC same-day)</label>
+            <label for="wcj-ca-unit">Time Unit</label>
             <select id="wcj-ca-unit" data-field="trigger_time_type">
               <option value="minute" ${draft.trigger_time_type === 'minute' ? 'selected' : ''}>Minutes</option>
               <option value="hour" ${draft.trigger_time_type === 'hour' ? 'selected' : ''}>Hours</option>
-              ${draft.trigger_time_type === 'day' ? '<option value="day" selected>Day (broken in cron — switch)</option>' : ''}
+              <option value="day" ${draft.trigger_time_type === 'day' ? 'selected' : ''}>Days</option>
             </select>
           </div>
         </div>
@@ -397,7 +394,7 @@
       const admMail = (meta && meta.admin_email) || 'admin@example.com';
       const delayNum = Math.max(1, parseInt(draft.trigger_time, 10) || 1);
       const unit = String(draft.trigger_time_type || 'hour');
-      const unitLbl = unit === 'minute' ? 'min' : (unit === 'hour' ? 'hr' : 'day (never fires)');
+      const unitLbl = unit === 'minute' ? 'min' : (unit === 'hour' ? 'hr' : 'day');
       const discAmtNum = Number.isFinite(parseFloat(draft.discount_amount)) ? String(parseFloat(draft.discount_amount)) : String(draft.discount_amount || '').trim();
       const couponStr = (isElite && draft.discount_type !== 'no' && Number(draft.discount_amount || 0) > 0) ? 'CA-SAMPLE10' : '';
 
@@ -439,7 +436,7 @@
           <div>
             <h2>Live Recovery Timeline &amp; Email Preview</h2>
             <div class="wcj-v10-preview-meta">
-              <span>WP-Cron interval: ~15 min (same UTC day) &bull; Today pending: ${Number((meta && meta.pending_today) || 0)}</span>
+              <span>WP-Cron interval: ~15 min &bull; Queued in window: ${Number((meta && meta.pending_today) || 0)}</span>
               ${autoBadge}
             </div>
           </div>

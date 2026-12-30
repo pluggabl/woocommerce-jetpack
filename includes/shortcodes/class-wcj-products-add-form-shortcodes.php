@@ -394,6 +394,68 @@ if ( ! class_exists( 'WCJ_Products_Add_Form_Shortcodes' ) ) :
 		}
 
 		/**
+		 * Check whether an attachment is exclusively owned by this product and user.
+		 *
+		 * Shared media library items must only be detached, never permanently deleted.
+		 *
+		 * @since 10.2.0
+		 * @param int $attachment_id Attachment post ID.
+		 * @param int $product_id    Product post ID.
+		 * @param int $user_id       Current user ID.
+		 * @return bool
+		 */
+		protected function can_permanently_delete_product_attachment( $attachment_id, $product_id, $user_id ) {
+			global $wpdb;
+
+			$attachment_id = absint( $attachment_id );
+			$product_id    = absint( $product_id );
+			$user_id       = absint( $user_id );
+
+			if ( $attachment_id <= 0 || $product_id <= 0 || $user_id <= 0 ) {
+				return false;
+			}
+			if ( 'attachment' !== get_post_type( $attachment_id ) ) {
+				return false;
+			}
+			if ( (int) get_post_field( 'post_parent', $attachment_id ) !== $product_id ) {
+				return false;
+			}
+			if ( (int) get_post_field( 'post_author', $attachment_id ) !== $user_id ) {
+				return false;
+			}
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$other_thumb_ref = (int) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(1) FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND meta_value = %s AND post_id != %d",
+					(string) $attachment_id,
+					$product_id
+				)
+			);
+			if ( $other_thumb_ref > 0 ) {
+				return false;
+			}
+
+			$gallery_rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_product_image_gallery' AND meta_value LIKE %s",
+					'%' . $wpdb->esc_like( (string) $attachment_id ) . '%'
+				)
+			);
+			// phpcs:enable
+			if ( is_array( $gallery_rows ) ) {
+				foreach ( $gallery_rows as $row ) {
+					$ids = array_map( 'absint', array_filter( explode( ',', (string) $row->meta_value ) ) );
+					if ( in_array( $attachment_id, $ids, true ) ) {
+						return false;
+					}
+				}
+			}
+
+			return true;
+		}
+
+		/**
 		 * Restore only our literal bracket entities before contextual form escaping.
 		 *
 		 * @param string $value Saved or submitted product text.
@@ -738,14 +800,25 @@ if ( ! class_exists( 'WCJ_Products_Add_Form_Shortcodes' ) ) :
 			}
 
 			if ( isset( $_GET['wcj_edit_product_image_delete'] ) ) {
-				$product_id     = sanitize_text_field( wp_unslash( $_GET['wcj_edit_product_image_delete'] ) );
-				$post_author_id = get_post_field( 'post_author', $product_id );
-				$user_ID        = get_current_user_id();
-				if ( $user_ID !== $post_author_id ) {
-					echo '<p>' . wp_kses_post( 'Wrong user ID!', 'woocommerce-jetpack' ) . '</p>';
-				} else {
-					$image_id = get_post_thumbnail_id( $product_id );
-					wp_delete_post( $image_id, true );
+				$product_id   = absint( wp_unslash( $_GET['wcj_edit_product_image_delete'] ) );
+				$delete_nonce = isset( $_GET['wcj_edit_product_image_delete_nonce'] ) ? sanitize_key( wp_unslash( $_GET['wcj_edit_product_image_delete_nonce'] ) ) : '';
+				$user_id      = get_current_user_id();
+				if (
+					$product_id > 0 &&
+					$user_id > 0 &&
+					wp_verify_nonce( $delete_nonce, 'wcj_edit_product_image_delete_' . $product_id ) &&
+					'product' === get_post_type( $product_id )
+				) {
+					$post_author_id = (int) get_post_field( 'post_author', $product_id );
+					if ( $user_id !== $post_author_id ) {
+						echo '<p>' . esc_html__( 'Wrong user ID!', 'woocommerce-jetpack' ) . '</p>';
+					} else {
+						$image_id = (int) get_post_thumbnail_id( $product_id );
+						delete_post_thumbnail( $product_id );
+						if ( $image_id > 0 && $this->can_permanently_delete_product_attachment( $image_id, $product_id, $user_id ) ) {
+							wp_delete_attachment( $image_id, true );
+						}
+					}
 				}
 			}
 
@@ -756,7 +829,7 @@ if ( ! class_exists( 'WCJ_Products_Add_Form_Shortcodes' ) ) :
 			$header_html .= '<h3>';
 			$header_html .= ( 0 === $atts['product_id'] ) ? __( 'Add New Product', 'woocommerce-jetpack' ) : __( 'Edit Product', 'woocommerce-jetpack' );
 			$header_html .= '</h3>';
-			$header_html .= '<form method="post" action="' . esc_url( remove_query_arg( array( 'wcj_edit_product_image_delete', 'wcj_delete_product' ) ) ) .
+			$header_html .= '<form method="post" action="' . esc_url( remove_query_arg( array( 'wcj_edit_product_image_delete', 'wcj_edit_product_image_delete_nonce', 'wcj_delete_product', 'wcj_delete_product-nonce' ) ) ) .
 				'" enctype="multipart/form-data">';
 
 			$required_mark_html_template = '&nbsp;<abbr class="required" title="' . __( 'required', 'woocommerce-jetpack' ) . '">*</abbr>';
@@ -793,10 +866,17 @@ if ( ! class_exists( 'WCJ_Products_Add_Form_Shortcodes' ) ) :
 				$required_mark_html = ( 'yes' === $atts['image_required'] ) ? $required_mark_html_template : '';
 				$new_image_field    = '<input' . $required_html . ' type="file" id="wcj_add_new_product_image" name="wcj_add_new_product_image" accept="image/*">';
 				if ( 0 !== $atts['product_id'] ) {
-					$the_field = ( '' === get_post_thumbnail_id( $atts['product_id'] ) ) ?
+					$the_field = ( 0 === (int) get_post_thumbnail_id( $atts['product_id'] ) ) ?
 						$new_image_field :
-						'<a href="' . esc_url( add_query_arg( 'wcj_edit_product_image_delete', $atts['product_id'] ) ) . '" onclick="return confirm(\'' .
-						__( 'Are you sure?', 'woocommerce-jetpack' ) . '\')">' . __( 'Delete', 'woocommerce-jetpack' ) . '</a><br>' .
+						'<a href="' . esc_url(
+							add_query_arg(
+								array(
+									'wcj_edit_product_image_delete'       => absint( $atts['product_id'] ),
+									'wcj_edit_product_image_delete_nonce' => wp_create_nonce( 'wcj_edit_product_image_delete_' . absint( $atts['product_id'] ) ),
+								)
+							)
+						) . '" onclick="return confirm(\'' .
+						esc_js( __( 'Are you sure?', 'woocommerce-jetpack' ) ) . '\')">' . esc_html__( 'Delete', 'woocommerce-jetpack' ) . '</a><br>' .
 						get_the_post_thumbnail( $atts['product_id'], array( 50, 50 ), array( 'class' => 'alignleft' ) );
 				} else {
 					$the_field = $new_image_field;

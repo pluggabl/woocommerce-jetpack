@@ -138,9 +138,6 @@
           return `Exchange rate for Currency #${s} must be greater than 0 so prices never drop to $0.`;
         }
       }
-      if (draft.revert !== 'no' && meta && meta.is_blocks) {
-        return 'Your Cart/Checkout uses WooCommerce Blocks, where Revert to base currency cannot fire. Set Revert to "Do not revert".';
-      }
       return '';
     },
 
@@ -269,10 +266,10 @@
         <div class="wcj-v10-field">
           <label for="wcj-mc-rev">Cart &amp; Checkout Currency Behavior</label>
           <select id="wcj-mc-rev" data-field="revert">
-            <option value="no" ${draft.revert === 'no' ? 'selected' : ''}>Keep shopper's chosen currency at checkout (Classic &amp; Blocks)</option>
-            <option value="cart_only" ${draft.revert === 'cart_only' ? 'selected' : ''}>Revert to ${esc(base)} on Classic Cart page</option>
-            <option value="yes" ${draft.revert === 'yes' ? 'selected' : ''}>Revert to ${esc(base)} on Classic Checkout page</option>
-            <option value="cart_and_checkout" ${draft.revert === 'cart_and_checkout' ? 'selected' : ''}>Revert to ${esc(base)} on Classic Cart &amp; Checkout</option>
+            <option value="no" ${draft.revert === 'no' ? 'selected' : ''}>Keep shopper's chosen currency at checkout</option>
+            <option value="cart_only" ${draft.revert === 'cart_only' ? 'selected' : ''}>Revert to ${esc(base)} on Cart page</option>
+            <option value="yes" ${draft.revert === 'yes' ? 'selected' : ''}>Revert to ${esc(base)} on Checkout page</option>
+            <option value="cart_and_checkout" ${draft.revert === 'cart_and_checkout' ? 'selected' : ''}>Revert to ${esc(base)} on Cart &amp; Checkout</option>
           </select>
         </div>
         <div class="wcj-v10-field">
@@ -471,7 +468,7 @@
                 <div class="wcj-v10-line"><span>Flat Rate Shipping</span><span>${esc(fmtCur(a.shipping_price, a.selected_symbol, dec))}</span></div>
                 <div class="wcj-v10-line"><span>Free Shipping Threshold</span><span>${esc(fmtCur(a.free_threshold, a.selected_symbol, dec))}</span></div>
                 <div class="wcj-v10-delta-slot is-changed">
-                  <span>At checkout, customer pays ${esc(fmtCur(a.checkout_amount !== undefined ? a.checkout_amount : a.product_price, a.checkout_symbol || a.selected_symbol, dec))} ${esc(a.checkout_pays || a.selected_code)}${a.reverts_checkout ? ' (reverted on Classic checkout)' : ''}.</span>
+                  <span>At checkout, customer pays ${esc(fmtCur(a.checkout_amount !== undefined ? a.checkout_amount : a.product_price, a.checkout_symbol || a.selected_symbol, dec))} ${esc(a.checkout_pays || a.selected_code)}${a.reverts_checkout ? ' (reverted at checkout)' : ''}.</span>
                 </div>
               </div>
             </div>

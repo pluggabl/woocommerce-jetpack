@@ -35,6 +35,15 @@ if ( ! class_exists( 'WCJ_V10_Editor_PDF_Invoicing' ) ) :
 		}
 
 		/**
+		 * PDF Invoicing uses wp.media for the invoice header logo picker.
+		 *
+		 * @return bool
+		 */
+		public static function uses_media() {
+			return true;
+		}
+
+		/**
 		 * Context keys accepted by this editor.
 		 *
 		 * @return array<int, string>

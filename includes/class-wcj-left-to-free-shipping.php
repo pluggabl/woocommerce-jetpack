@@ -43,6 +43,10 @@ if ( ! class_exists( 'WCJ_Left_To_Free_Shipping' ) ) :
 			parent::__construct();
 
 			if ( $this->is_enabled() ) {
+				// Cart & Checkout Blocks text integration (progress bar is Elite-only).
+				require_once __DIR__ . '/blocks/class-wcj-left-to-free-shipping-blocks.php';
+				new WCJ_Left_To_Free_Shipping_Blocks( $this );
+
 				if ( 'yes' === wcj_get_option( 'wcj_shipping_left_to_free_info_enabled_cart', 'no' ) ) {
 					add_action(
 						get_option( 'wcj_shipping_left_to_free_info_position_cart', 'woocommerce_after_cart_totals' ),

@@ -54,6 +54,13 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 		private $variation_price_context_cache = array();
 
 		/**
+		 * Detected WooCommerce Store API page context ('cart', 'checkout', or '').
+		 *
+		 * @var string
+		 */
+		private $store_api_context = '';
+
+		/**
 		 * Constructor.
 		 *
 		 * @version 5.6.2
@@ -145,7 +152,15 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 					// `init()` executed on `init` hook because we need to use `WC()->session`.
 					add_action( 'init', array( $this, 'init' ) );
 				} else {
-					$this->init();
+					add_action( 'init', array( $this, 'init' ) );
+				}
+
+				// WooCommerce Blocks Store API context detection for Cart/Checkout currency revert.
+				if ( 'no' !== wcj_get_option( 'wcj_multicurrency_revert', 'no' ) ) {
+					add_filter( 'rest_pre_dispatch', array( $this, 'capture_store_api_context' ), 1, 3 );
+					add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_blocks_revert_script' ) );
+					add_action( 'woocommerce_blocks_cart_block_registration', array( $this, 'register_blocks_revert_integration' ) );
+					add_action( 'woocommerce_blocks_checkout_block_registration', array( $this, 'register_blocks_revert_integration' ) );
 				}
 
 				$this->add_hooks();
@@ -1098,26 +1113,199 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 		}
 
 		/**
+		 * Return the allowlist of configured currency codes (plus store base currency).
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @return array<int, string>
+		 */
+		public function get_allowed_currencies() {
+			$allowed = array();
+			$base    = strtoupper( (string) get_option( 'woocommerce_currency', '' ) );
+			if ( '' !== $base ) {
+				$allowed[] = $base;
+			}
+			$total_number = (int) apply_filters( 'booster_option', 2, wcj_get_option( 'wcj_multicurrency_total_number', 2 ) );
+			for ( $i = 1; $i <= $total_number; $i++ ) {
+				$code = strtoupper( trim( (string) wcj_get_option( 'wcj_multicurrency_currency_' . $i, '' ) ) );
+				if ( '' !== $code ) {
+					$allowed[] = $code;
+				}
+			}
+			return array_values( array_unique( $allowed ) );
+		}
+
+		/**
+		 * Capture exact WooCommerce Store API route & batch sub-request context for Blocks currency revert.
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @param mixed           $result  Dispatch result.
+		 * @param WP_REST_Server  $server  REST server instance.
+		 * @param WP_REST_Request $request Incoming REST request.
+		 * @return mixed
+		 */
+		public function capture_store_api_context( $result, $server, $request ) {
+			unset( $server );
+			if ( ! ( $request instanceof WP_REST_Request ) ) {
+				return $result;
+			}
+			$route = (string) $request->get_route();
+			if ( 0 !== strpos( $route, '/wc/store/' ) ) {
+				return $result;
+			}
+
+			$detected = $this->detect_store_api_route_context( $route, $request );
+			if ( '' !== $detected ) {
+				$this->store_api_context = $detected;
+			}
+			return $result;
+		}
+
+		/**
+		 * Inspect a Store API route (including /batch inner requests) and page-context header.
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @param string          $route   REST route.
+		 * @param WP_REST_Request $request REST request.
+		 * @return string 'checkout', 'cart', or ''.
+		 */
+		private function detect_store_api_route_context( $route, $request ) {
+			if ( preg_match( '#^/wc/store(?:/v\d+)?/checkout(?:/|$)#', $route ) ) {
+				return 'checkout';
+			}
+
+			if ( preg_match( '#^/wc/store(?:/v\d+)?/batch(?:/|$)#', $route ) ) {
+				$requests = $request->get_param( 'requests' );
+				if ( is_array( $requests ) ) {
+					foreach ( $requests as $sub ) {
+						if ( is_array( $sub ) && isset( $sub['path'] ) && is_string( $sub['path'] ) ) {
+							if ( preg_match( '#/wc/store(?:/v\d+)?/checkout(?:/|\?|$)#', $sub['path'] ) ) {
+								return 'checkout';
+							}
+						}
+					}
+				}
+			}
+
+			$header_page = strtolower( trim( (string) $request->get_header( 'x-wcj-blocks-page' ) ) );
+			if ( 'checkout' === $header_page || 'cart' === $header_page ) {
+				return $header_page;
+			}
+
+			return '';
+		}
+
+		/**
+		 * Enqueue lightweight Blocks apiFetch page-context middleware on Cart/Checkout pages.
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 */
+		public function enqueue_blocks_revert_script() {
+			if ( ! function_exists( 'is_cart' ) || ! function_exists( 'is_checkout' ) ) {
+				return;
+			}
+			$page_context = '';
+			if ( is_checkout() ) {
+				$page_context = 'checkout';
+			} elseif ( is_cart() ) {
+				$page_context = 'cart';
+			}
+			if ( '' === $page_context ) {
+				return;
+			}
+
+			$base_currency   = strtoupper( (string) get_option( 'woocommerce_currency', '' ) );
+			$session_cur     = strtoupper( (string) wcj_session_get( 'wcj-currency', '' ) );
+			$revert_mode     = wcj_get_option( 'wcj_multicurrency_revert', 'no' );
+			$reverted_notice = '';
+			if (
+				'' !== $session_cur &&
+				'' !== $base_currency &&
+				$session_cur !== $base_currency &&
+				(
+					( 'checkout' === $page_context && in_array( $revert_mode, array( 'yes', 'cart_and_checkout' ), true ) ) ||
+					( 'cart' === $page_context && in_array( $revert_mode, array( 'cart_only', 'cart_and_checkout' ), true ) )
+				)
+			) {
+				$reverted_notice = sprintf(
+					/* translators: %s: store base currency code */
+					__( 'Your order will be charged in %s.', 'woocommerce-jetpack' ),
+					$base_currency
+				);
+			}
+
+			wp_enqueue_script(
+				'wcj-multicurrency-blocks',
+				wcj_plugin_url() . '/includes/js/wcj-multicurrency-blocks.js',
+				array( 'wp-api-fetch' ),
+				w_c_j()->version,
+				true
+			);
+			wp_localize_script(
+				'wcj-multicurrency-blocks',
+				'wcjMulticurrencyBlocks',
+				array(
+					'pageContext'    => $page_context,
+					'revertedNotice' => $reverted_notice,
+				)
+			);
+		}
+
+		/**
+		 * Register optional Checkout Block notice slot when currency is reverted.
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @param \Automattic\WooCommerce\Blocks\Integrations\IntegrationRegistry $integration_registry Registry.
+		 */
+		public function register_blocks_revert_integration( $integration_registry ) {
+			unset( $integration_registry );
+		}
+
+		/**
 		 * Init.
 		 *
-		 * @version 5.6.8
+		 * Lazy session handling: never creates a session or writes a cookie on anonymous
+		 * default requests. Validates switcher requests against the configured currency
+		 * allowlist so cached pages work without expiring nonces, and disables page caching
+		 * whenever shopper-specific currency output is active.
+		 *
+		 * @version 10.2.0
 		 * @since   3.4.5
 		 */
 		public function init() {
-			wcj_session_maybe_start();
-			$wpnonce       = isset( $_REQUEST['wcj-currency-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj-currency-nonce'] ), 'wcj-currency' ) : false;
-			$session_value = wcj_session_get( 'wcj-currency' );
-			if ( null === ( $session_value ) ) {
-				$currency = $this->get_default_currency();
+			$default_number = wcj_get_option( 'wcj_multicurrency_default_currency', 1 );
+			$anon_default   = strtoupper( (string) wcj_get_option( 'wcj_multicurrency_currency_' . $default_number, get_option( 'woocommerce_currency', '' ) ) );
+			$effective_def  = strtoupper( (string) $this->get_default_currency() );
+			$allowed        = $this->get_allowed_currencies();
+			$session_value  = wcj_session_get( 'wcj-currency' );
+
+			if ( isset( $_REQUEST['wcj-currency'] ) && is_scalar( $_REQUEST['wcj-currency'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Allowlist-validated shopper display preference compatible with cached pages.
+				$requested = strtoupper( trim( sanitize_text_field( wp_unslash( (string) $_REQUEST['wcj-currency'] ) ) ) );
+				if ( '' !== $requested && in_array( $requested, $allowed, true ) ) {
+					wcj_session_set( 'wcj-currency', $requested );
+					$session_value = $requested;
+					wcj_send_nocache_for_dynamic_output();
+				}
 			}
-			if ( $wpnonce && isset( $_REQUEST['wcj-currency'] ) ) {
-				$currency = sanitize_text_field( wp_unslash( $_REQUEST['wcj-currency'] ) );
-			}
+
 			if ( 'yes' === wcj_get_option( 'wcj_multicurrency_default_currency_force', 'no' ) ) {
-				$currency = $this->get_default_currency();
+				if ( '' !== $effective_def && $effective_def !== $anon_default ) {
+					wcj_send_nocache_for_dynamic_output();
+				}
+				if ( null !== $session_value && strtoupper( (string) $session_value ) !== $effective_def ) {
+					wcj_session_set( 'wcj-currency', $effective_def );
+				}
+				return;
 			}
-			if ( isset( $currency ) ) {
-				wcj_session_set( 'wcj-currency', $currency );
+
+			if ( '' !== $effective_def && $effective_def !== $anon_default ) {
+				wcj_send_nocache_for_dynamic_output();
+			} elseif ( null !== $session_value && '' !== (string) $session_value && strtoupper( (string) $session_value ) !== $anon_default ) {
+				wcj_send_nocache_for_dynamic_output();
 			}
 		}
 
@@ -1141,7 +1329,7 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 				}
 			}
 			$default_currency_number = wcj_get_option( 'wcj_multicurrency_default_currency', 1 );
-			$currency                = wcj_get_option( 'wcj_multicurrency_currency_' . $default_currency_number, apply_filters( 'woocommerce_currency', get_option( 'woocommerce_currency' ) ) );
+			$currency                = wcj_get_option( 'wcj_multicurrency_currency_' . $default_currency_number, get_option( 'woocommerce_currency', '' ) );
 			return $currency;
 		}
 
@@ -1342,17 +1530,23 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 		/**
 		 * Do_revert.
 		 *
-		 * @version 3.9.0
+		 * Supports both Classic Cart/Checkout and WooCommerce Cart/Checkout Blocks Store API.
+		 *
+		 * @version 10.2.0
 		 * @since   2.5.0
+		 * @return bool
 		 */
 		public function do_revert() {
 			switch ( wcj_get_option( 'wcj_multicurrency_revert', 'no' ) ) {
 				case 'cart_only':
-					return is_cart();
+					return ( function_exists( 'is_cart' ) && is_cart() ) || 'cart' === $this->store_api_context;
 				case 'yes': // checkout only.
-					return is_checkout();
+					return ( function_exists( 'is_checkout' ) && is_checkout() ) || 'checkout' === $this->store_api_context;
 				case 'cart_and_checkout':
-					return ( is_cart() || is_checkout() );
+					return ( function_exists( 'is_cart' ) && is_cart() )
+						|| ( function_exists( 'is_checkout' ) && is_checkout() )
+						|| 'cart' === $this->store_api_context
+						|| 'checkout' === $this->store_api_context;
 				default: // 'no'.
 					return false;
 			}
@@ -1369,6 +1563,9 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 		 * @param string $filter defines the filter.
 		 */
 		public function save_price( $price, $product_id, $filter ) {
+			if ( ! empty( $GLOBALS['wcj_pa_converting_addon_price'] ) ) {
+				return;
+			}
 			w_c_j()->all_modules['multicurrency']->calculated_products_prices[ $product_id ][ $filter ] = $price;
 		}
 
@@ -1407,7 +1604,7 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 			);
 
 			$_product_id     = wcj_get_product_id( $_product );
-			$do_save         = $args['do_save'];
+			$do_save         = empty( $GLOBALS['wcj_pa_converting_addon_price'] ) && ! empty( $args['do_save'] );
 			$_current_filter = current_filter();
 			if ( '' === $_current_filter || null === $_current_filter ) {
 				$_current_filter = 'wcj_filter__none';
@@ -1416,9 +1613,9 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 				return w_c_j()->all_modules['multicurrency']->calculated_products_prices[ $_product_id ][ $_current_filter ];
 			}
 
-			// Per product.
+			// Per product (never override standalone Product Addons delta with a fixed per-product price).
 			$current_currency_code   = $this->get_current_currency_code();
-			$per_product_enabled     = ( 'yes' === wcj_get_option( 'wcj_multicurrency_per_product_enabled', 'yes' ) );
+			$per_product_enabled     = empty( $GLOBALS['wcj_pa_converting_addon_price'] ) && ( 'yes' === wcj_get_option( 'wcj_multicurrency_per_product_enabled', 'yes' ) );
 			$product_currency_prices = array(
 				'regular'    => '',
 				'sale'       => '',
@@ -1491,24 +1688,34 @@ if ( ! class_exists( 'WCJ_Multicurrency' ) ) :
 		/**
 		 * Get_current_currency_code.
 		 *
-		 * @version 5.6.2
+		 * @version 10.2.0
 		 * @param string $default_currency defines the default_currency.
+		 * @return string
 		 */
 		public function get_current_currency_code( $default_currency = '' ) {
+			if ( 'yes' === wcj_get_option( 'wcj_multicurrency_default_currency_force', 'no' ) ) {
+				$forced = $this->get_default_currency();
+				if ( '' !== (string) $forced ) {
+					return $forced;
+				}
+			}
 			$session_value = wcj_session_get( 'wcj-currency' );
-			if ( null !== ( $session_value ) ) {
+			if ( null !== $session_value && '' !== (string) $session_value ) {
 				return $session_value;
-			} else {
-				$module_roles = wcj_get_option( 'wcj_multicurrency_role_defaults_roles', '' );
-				if ( ! empty( $module_roles ) && is_array( $module_roles ) ) {
-					$current_user_role = wcj_get_current_user_first_role();
-					if ( in_array( $current_user_role, $module_roles, true ) ) {
-						$roles_default_currency = wcj_get_option( 'wcj_multicurrency_role_defaults_' . $current_user_role, '' );
-						if ( '' !== $roles_default_currency && null !== $roles_default_currency ) {
-							return $roles_default_currency;
-						}
+			}
+			$module_roles = wcj_get_option( 'wcj_multicurrency_role_defaults_roles', '' );
+			if ( ! empty( $module_roles ) && is_array( $module_roles ) ) {
+				$current_user_role = wcj_get_current_user_first_role();
+				if ( in_array( $current_user_role, $module_roles, true ) ) {
+					$roles_default_currency = wcj_get_option( 'wcj_multicurrency_role_defaults_' . $current_user_role, '' );
+					if ( '' !== $roles_default_currency && null !== $roles_default_currency ) {
+						return $roles_default_currency;
 					}
 				}
+			}
+			$configured_default = $this->get_default_currency();
+			if ( '' !== (string) $configured_default ) {
+				return $configured_default;
 			}
 			return $default_currency;
 		}

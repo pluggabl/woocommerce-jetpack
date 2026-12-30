@@ -296,26 +296,121 @@ if ( ! function_exists( 'wcj_barcode' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wcj_send_nocache_for_dynamic_output' ) ) {
+	/**
+	 * Mark the current frontend response uncacheable when rendered output depends on visitor IP
+	 * or a stored/requested shopper preference (currency, country, tax display, custom visibility).
+	 *
+	 * Prevents full-page caches from serving one visitor's localized price or preference to others.
+	 *
+	 * @since 10.2.0
+	 * @return void
+	 */
+	function wcj_send_nocache_for_dynamic_output() {
+		static $marked = false;
+		if ( $marked || is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return;
+		}
+		$marked = true;
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Standard WordPress page-cache opt-out constant.
+		}
+		if ( ! headers_sent() && function_exists( 'nocache_headers' ) ) {
+			nocache_headers();
+		}
+	}
+}
+
+if ( ! function_exists( 'wcj_session_request_overlay' ) ) {
+	/**
+	 * Request-scoped in-memory session overlay so reads work even before WC()->session initializes
+	 * or after headers have been sent, and so IP-derived defaults never force a session cookie.
+	 *
+	 * @since 10.2.0
+	 * @param string      $op    'get', 'set', 'has', 'unset', or 'flush_pending'.
+	 * @param string|null $key   Session key.
+	 * @param mixed       $value Value for 'set'.
+	 * @return mixed
+	 */
+	function wcj_session_request_overlay( $op, $key = null, $value = null ) {
+		static $overlay = array();
+		static $pending = array();
+
+		if ( 'set' === $op && null !== $key ) {
+			$overlay[ $key ] = $value;
+			return $value;
+		}
+		if ( 'queue' === $op && null !== $key ) {
+			$overlay[ $key ] = $value;
+			$pending[ $key ] = $value;
+			return $value;
+		}
+		if ( 'has' === $op && null !== $key ) {
+			return array_key_exists( $key, $overlay );
+		}
+		if ( 'get' === $op && null !== $key ) {
+			return array_key_exists( $key, $overlay ) ? $overlay[ $key ] : null;
+		}
+		if ( 'unset' === $op && null !== $key ) {
+			unset( $overlay[ $key ], $pending[ $key ] );
+			return null;
+		}
+		if ( 'flush_pending' === $op ) {
+			$items   = $pending;
+			$pending = array();
+			return $items;
+		}
+		return null;
+	}
+}
+
+if ( ! function_exists( 'wcj_session_flush_pending_writes' ) ) {
+	/**
+	 * Flush any early wcj_session_set() writes once WooCommerce initializes WC()->session.
+	 *
+	 * @since 10.2.0
+	 * @return void
+	 */
+	function wcj_session_flush_pending_writes() {
+		if ( 'wc' !== WCJ_SESSION_TYPE || ! function_exists( 'WC' ) || ! WC()->session ) {
+			return;
+		}
+		$pending = wcj_session_request_overlay( 'flush_pending' );
+		if ( empty( $pending ) || ! is_array( $pending ) ) {
+			return;
+		}
+		foreach ( $pending as $key => $value ) {
+			if ( null !== $value && ! WC()->session->has_session() && ! headers_sent() ) {
+				WC()->session->set_customer_session_cookie( true );
+			}
+			WC()->session->set( $key, $value );
+		}
+	}
+}
+
 if ( ! function_exists( 'wcj_session_maybe_start' ) ) {
 	/**
 	 * Wcj_session_maybe_start.
 	 *
-	 * @version 4.3.0
+	 * Lazy session start: never initiates a PHP or WooCommerce session cookie on read-only anonymous browsing.
+	 * In explicit 'standard' PHP session mode, reads an existing session cookie using read_and_close => true
+	 * so session locks are never held across the request.
+	 *
+	 * @version 10.2.0
 	 * @since   3.1.0
 	 */
 	function wcj_session_maybe_start() {
-		switch ( WCJ_SESSION_TYPE ) {
-			case 'wc':
-				if ( function_exists( 'WC' ) && WC()->session && ! WC()->session->has_session() ) {
-					WC()->session->set_customer_session_cookie( true );
-				}
-				break;
-			default:
-				if ( session_status() === PHP_SESSION_NONE && ! headers_sent() ) {
-					$read_and_close = ( 'yes' === wcj_get_option( 'wcj_general_advanced_session_read_and_close', 'no' ) ) && PHP_VERSION_ID > 70000 ? array( 'read_and_close' => true ) : array();
-					session_start( $read_and_close );
-				}
-				break;
+		if ( 'wc' === WCJ_SESSION_TYPE ) {
+			return;
+		}
+		$session_name = function_exists( 'session_name' ) ? session_name() : 'PHPSESSID';
+		if (
+			PHP_SESSION_NONE === session_status() &&
+			! headers_sent() &&
+			! empty( $_COOKIE[ $session_name ] )
+		) {
+			$opts = PHP_VERSION_ID >= 70000 ? array( 'read_and_close' => true ) : array();
+			session_start( $opts );
 		}
 	}
 }
@@ -324,23 +419,36 @@ if ( ! function_exists( 'wcj_session_set' ) ) {
 	/**
 	 * Wcj_session_set.
 	 *
-	 * @version 3.4.0
+	 * Persists a session value lazily (only starting a WC or PHP session cookie on actual writes)
+	 * and records it in the request-scoped overlay so same-request reads always see it.
+	 *
+	 * @version 10.2.0
 	 * @since   3.1.0
-	 * @param   string $key defines the key.
-	 * @param   string $value defines the value.
+	 * @param   string $key   defines the key.
+	 * @param   mixed  $value defines the value.
 	 */
 	function wcj_session_set( $key, $value ) {
+		wcj_session_request_overlay( 'set', $key, $value );
+		if ( null !== $value ) {
+			wcj_send_nocache_for_dynamic_output();
+		}
 		switch ( WCJ_SESSION_TYPE ) {
 			case 'wc':
 				if ( function_exists( 'WC' ) && WC()->session ) {
+					if ( null !== $value && ! WC()->session->has_session() && ! headers_sent() ) {
+						WC()->session->set_customer_session_cookie( true );
+					}
 					WC()->session->set( $key, $value );
+				} else {
+					wcj_session_request_overlay( 'queue', $key, $value );
+					if ( ! has_action( 'woocommerce_init', 'wcj_session_flush_pending_writes' ) ) {
+						add_action( 'woocommerce_init', 'wcj_session_flush_pending_writes', 20 );
+					}
 				}
 				break;
-			default: // standard.
-				// read_and_close releases the native session before callers update it.
-				// Reopen only for this write, then release the lock again.
+			default: // 'standard'.
 				$reopened = false;
-				if ( 'yes' === wcj_get_option( 'wcj_general_advanced_session_read_and_close', 'no' ) && PHP_SESSION_NONE === session_status() && ! headers_sent() ) {
+				if ( PHP_SESSION_NONE === session_status() && ! headers_sent() ) {
 					$reopened = session_start();
 				}
 				$_SESSION[ $key ] = $value;
@@ -356,16 +464,22 @@ if ( ! function_exists( 'wcj_session_get' ) ) {
 	/**
 	 * Wcj_session_get.
 	 *
-	 * @version 3.4.0
+	 * @version 10.2.0
 	 * @since   3.1.0
-	 * @param   string $key defines the key.
-	 * @param   null   $default defines the default.
+	 * @param   string $key     defines the key.
+	 * @param   mixed  $default defines the default.
+	 * @return  mixed
 	 */
 	function wcj_session_get( $key, $default = null ) { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.defaultFound -- Retain the existing public/hook signature, including argument names and arity, for compatibility.
+		if ( wcj_session_request_overlay( 'has', $key ) ) {
+			$val = wcj_session_request_overlay( 'get', $key );
+			return null !== $val ? $val : $default;
+		}
 		switch ( WCJ_SESSION_TYPE ) {
 			case 'wc':
 				return ( function_exists( 'WC' ) && WC()->session ? WC()->session->get( $key, $default ) : $default );
-			default: // standard.
+			default: // 'standard'.
+				wcj_session_maybe_start();
 				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Internal server-side session values retain their original types; callers validate and escape at their actual use sites.
 				return ( isset( $_SESSION[ $key ] ) ? $_SESSION[ $key ] : $default );
 		}

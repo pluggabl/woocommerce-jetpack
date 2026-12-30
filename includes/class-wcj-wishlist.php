@@ -81,10 +81,10 @@ if ( ! class_exists( 'WCJ_Wishlist' ) ) :
 		public function wcj_wishlist_custom_inline_styles() {
 			$styles = '<style type="text/css">
 			.wcj_wishlist_like_icon::before{
-				color:' . wcj_get_option( 'wcj_add_wishlist_icon_color', '#000000' ) . '
+				background-color:' . esc_attr( wcj_get_option( 'wcj_add_wishlist_icon_color', '#000000' ) ) . '
 			}
 			.wcj_wishlist_like_icon.wcj_wishlist_adeed::before{
-				color:' . wcj_get_option( 'wcj_added_wishlist_icon_color', '#f46c5e' ) . '
+				background-color:' . esc_attr( wcj_get_option( 'wcj_added_wishlist_icon_color', '#f46c5e' ) ) . '
 			}
 		</style>';
 
@@ -94,16 +94,14 @@ if ( ! class_exists( 'WCJ_Wishlist' ) ) :
 		/**
 		 * Wcj_wishlist_enqueue_scripts.
 		 *
-		 * @version 1.0.0
+		 * Registers wishlist assets globally (using self-hosted SVG heart mask, no FontAwesome CDN)
+		 * and enqueues only on shop/product/wishlist pages (or via render callback/filter).
+		 *
+		 * @version 10.2.0
 		 */
 		public function wcj_wishlist_enqueue_scripts() {
-
-			if ( wcj_get_option( 'wcj_wishlist_enabled_font_awesome', 'yes' ) !== 'no' ) {
-				wp_enqueue_style( 'wcj-wishlist-font-awesome-style', 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css', array(), w_c_j()->version );
-			}
-
-			wp_enqueue_style( 'wcj-wishlist-style', wcj_plugin_url() . '/includes/css/wcj-wishlist-style.css', array(), w_c_j()->version . '-wishlist-3' );
-			wp_enqueue_script( 'wcj-wishlist-script', wcj_plugin_url() . '/includes/js/wcj-wishlist-script.js', array( 'jquery' ), w_c_j()->version . '-wishlist-3', true );
+			wp_register_style( 'wcj-wishlist-style', wcj_plugin_url() . '/includes/css/wcj-wishlist-style.css', array(), w_c_j()->version );
+			wp_register_script( 'wcj-wishlist-script', wcj_plugin_url() . '/includes/js/wcj-wishlist-script.js', array( 'jquery' ), w_c_j()->version, true );
 
 			if ( is_user_logged_in() ) {
 				$logged_user_id = get_current_user_id();
@@ -134,6 +132,21 @@ if ( ! class_exists( 'WCJ_Wishlist' ) ) :
 					'wishlist_wpnonce'            => wp_create_nonce( 'wcj-wishlist' ),
 				)
 			);
+
+			$is_wishlist_page = false;
+			if ( '' !== $wcj_wishlist_page_url && function_exists( 'get_permalink' ) ) {
+				$current_url      = trailingslashit( (string) get_permalink() );
+				$is_wishlist_page = ( '' !== $current_url && trailingslashit( (string) $wcj_wishlist_page_url ) === $current_url );
+			}
+			$should_enqueue = ( function_exists( 'is_product' ) && is_product() )
+				|| ( function_exists( 'is_shop' ) && is_shop() )
+				|| ( function_exists( 'is_product_taxonomy' ) && is_product_taxonomy() )
+				|| $is_wishlist_page;
+
+			if ( apply_filters( 'wcj_wishlist_enqueue_assets', $should_enqueue ) ) {
+				wp_enqueue_style( 'wcj-wishlist-style' );
+				wp_enqueue_script( 'wcj-wishlist-script' );
+			}
 		}
 
 		/**
@@ -143,6 +156,8 @@ if ( ! class_exists( 'WCJ_Wishlist' ) ) :
 		 */
 		public function wcj_add_single_wishlist_btn() {
 			global $product;
+			wp_enqueue_style( 'wcj-wishlist-style' );
+			wp_enqueue_script( 'wcj-wishlist-script' );
 			$product_id             = $product->get_id();
 			$wcj_wishlist_btn_style = get_option( 'wcj_wishlist_style_single', 'text' );
 			$styleposition          = get_option( 'wcj_wishlist_hook_single', 'woocommerce_after_add_to_cart_button' );
@@ -414,6 +429,8 @@ if ( ! class_exists( 'WCJ_Wishlist' ) ) :
 		 * @param array $atts Get shortcode Attributes.
 		 */
 		public function wcj_wishlist( $atts ) {
+			wp_enqueue_style( 'wcj-wishlist-style' );
+			wp_enqueue_script( 'wcj-wishlist-script' );
 			$wcj_wishlist  = '<div class="wcj_wishlist_page"><div class="wcj_wishlist_page_notice"></div>';
 			$wcj_wishlist .= '<table class="wcj_wishlist_table">
             <tr>

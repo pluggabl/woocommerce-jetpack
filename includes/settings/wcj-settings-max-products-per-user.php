@@ -128,12 +128,28 @@ return array(
 		'type'     => 'checkbox',
 	),
 	array(
+		'title'    => __( 'Track Only Products with Limits', 'woocommerce-jetpack' ),
+		'desc'     => __( 'Enable', 'woocommerce-jetpack' ),
+		'desc_tip' => __( 'Records purchases only for products that have a limit, which keeps busy stores faster. If the All Products limit is on, every product is recorded.', 'woocommerce-jetpack' ),
+		'id'       => 'wcj_max_products_per_user_track_only_limited',
+		'default'  => 'yes',
+		'type'     => 'checkbox',
+	),
+	array(
 		'title'   => __( 'Calculate Data', 'woocommerce-jetpack' ),
 		'id'      => 'wcj_max_products_per_user_calculate_data',
 		'default' => '',
 		'type'    => 'custom_link',
 		'link'    => '<a class="button" href="' .
-		esc_url_raw( add_query_arg( 'wcj_max_products_per_user_calculate_data', '1', remove_query_arg( 'wcj_max_products_per_user_calculate_data_finished' ) ) ) . '">' .
+		esc_url(
+			add_query_arg(
+				array(
+					'wcj_max_products_per_user_calculate_data' => '1',
+					'wcj-cat-nonce' => wp_create_nonce( 'wcj-cat-nonce' ),
+				),
+				remove_query_arg( 'wcj_max_products_per_user_calculate_data_finished' )
+			)
+		) . '">' .
 				__( 'Calculate Data', 'woocommerce-jetpack' ) .
 			'</a>',
 	),

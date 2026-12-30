@@ -370,24 +370,39 @@ if ( ! class_exists( 'WCJ_General_Shortcodes' ) ) :
 		/**
 		 * Wcj_wc_session_value.
 		 *
-		 * @version 3.4.0
+		 * @version 10.2.0
 		 * @since   3.4.0
 		 * @todo    handle arrays
 		 * @param array $atts The user defined shortcode attributes.
 		 */
 		public function wcj_wc_session_value( $atts ) {
-			return ( '' === $atts['key'] ? '' : WC()->session->get( $atts['key'], '' ) );
+			// REST and background requests may render shortcodes without a shopper session.
+			if ( empty( $atts['key'] ) || ! function_exists( 'WC' ) || ! WC() || ! is_object( WC()->session ) || ! method_exists( WC()->session, 'get' ) ) {
+				return '';
+			}
+			$val = WC()->session->get( $atts['key'], '' );
+			if ( is_array( $val ) && ! empty( $atts['result_key'] ) ) {
+				$val = isset( $val[ $atts['result_key'] ] ) ? $val[ $atts['result_key'] ] : '';
+			}
+			return is_scalar( $val ) ? sanitize_text_field( (string) $val ) : '';
 		}
 
 		/**
 		 * Wcj_session_value.
 		 *
-		 * @version 3.4.0
+		 * @version 10.2.0
 		 * @since   3.4.0
 		 * @param array $atts The user defined shortcode attributes.
 		 */
 		public function wcj_session_value( $atts ) {
-			return ( '' === $atts['key'] || ! isset( $_SESSION[ $atts['key'] ] ) ? '' : $_SESSION[ $atts['key'] ] ); // phpcs:ignore
+			if ( empty( $atts['key'] ) ) {
+				return '';
+			}
+			$val = wcj_session_get( $atts['key'], '' );
+			if ( is_array( $val ) && ! empty( $atts['result_key'] ) ) {
+				$val = isset( $val[ $atts['result_key'] ] ) ? $val[ $atts['result_key'] ] : '';
+			}
+			return is_scalar( $val ) ? sanitize_text_field( (string) $val ) : '';
 		}
 
 		/**

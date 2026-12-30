@@ -98,6 +98,42 @@ if ( ! class_exists( 'WCJ_V10_Registry' ) ) :
 		}
 
 		/**
+		 * Lazy-loadable script URL map (editor slug => versioned URL).
+		 *
+		 * @param string $plugin_root Plugin filesystem root path.
+		 * @param string $version     Asset base version string.
+		 * @return array<string, string>
+		 */
+		public static function editor_script_urls( $plugin_root, $version ) {
+			$urls = array();
+			foreach ( self::all() as $slug => $cls ) {
+				$rel = $cls::script();
+				if ( '' === $rel ) {
+					continue;
+				}
+				$abs           = $plugin_root . $rel;
+				$ver           = file_exists( $abs ) ? $version . '.' . (string) filemtime( $abs ) : $version;
+				$urls[ $slug ] = add_query_arg( 'ver', rawurlencode( $ver ), wcj_plugin_url() . $rel );
+			}
+			return $urls;
+		}
+
+		/**
+		 * Slugs of editors that require wp_enqueue_media().
+		 *
+		 * @return array<int, string>
+		 */
+		public static function media_editor_slugs() {
+			$slugs = array();
+			foreach ( self::all() as $slug => $cls ) {
+				if ( $cls::uses_media() ) {
+					$slugs[] = $slug;
+				}
+			}
+			return $slugs;
+		}
+
+		/**
 		 * Context query parameter keys accepted by an editor.
 		 *
 		 * @param string $slug Editor slug.

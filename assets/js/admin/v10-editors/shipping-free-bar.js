@@ -212,7 +212,7 @@
         <div class="wcj-v10-field">
           <label class="wcj-v10-check">
             <input type="checkbox" data-field="cart_enabled" ${draft.cart_enabled ? 'checked' : ''} />
-            <span>Show remaining-to-free message on Classic Cart page</span>
+            <span>Show remaining-to-free message on Cart (Classic &amp; Cart Block)</span>
           </label>
         </div>
         <div class="wcj-v10-field">

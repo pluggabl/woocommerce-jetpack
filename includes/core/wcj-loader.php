@@ -58,6 +58,9 @@ if ( is_admin() ) {
 	require_once WCJ_FREE_PLUGIN_PATH . '/includes/class-wcj-returns-summary-admin.php';
 	// Compatibility Status.
 	require_once WCJ_FREE_PLUGIN_PATH . '/includes/class-wcj-compatibility-status.php';
+	require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-welcome.php';
+	require_once WCJ_FREE_PLUGIN_PATH . '/includes/class-wcj-upgrade-blocks.php';
+	require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-tools.php';
 	// Booster True V10 admin shell (zero frontend cost, zero WC submenus).
 	require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/v10/class-wcj-v10-bootstrap.php';
 	WCJ_V10_Bootstrap::init();
@@ -92,11 +95,7 @@ require_once WCJ_FREE_PLUGIN_PATH . '/includes/classes/class-wcj-module-product-
 require_once WCJ_FREE_PLUGIN_PATH . '/includes/classes/class-wcj-module-shipping-by-condition.php';
 require_once WCJ_FREE_PLUGIN_PATH . '/includes/classes/class-wcj-invoice.php';
 require_once WCJ_FREE_PLUGIN_PATH . '/includes/classes/class-wcj-pdf-invoice.php';
-require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-welcome.php';
 require_once WCJ_FREE_PLUGIN_PATH . '/includes/class-wcj-product-variation-swatches-term-meta.php';
-
-// Upgrade Blocks.
-require_once WCJ_FREE_PLUGIN_PATH . '/includes/class-wcj-upgrade-blocks.php';
 
 // Mini Plugin.
 require_once WCJ_FREE_PLUGIN_PATH . '/includes/mini-plugin/wcj-mini-plugin.php';
@@ -105,9 +104,6 @@ require_once WCJ_FREE_PLUGIN_PATH . '/includes/mini-plugin/wcj-mini-plugin.php';
 if ( 'booster-plus-for-woocommerce.php' === basename( WCJ_FREE_PLUGIN_FILE ) && apply_filters( 'wcj_full_pack', true ) ) {
 	require_once WCJ_FREE_PLUGIN_PATH . '/includes/plus/class-wcj-plus.php';
 }
-
-// Tools.
-require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-tools.php';
 
 // Shortcodes.
 require_once 'wcj-shortcodes.php';
@@ -129,11 +125,13 @@ if ( 'no' === wcj_get_option( 'wcj_load_modules_on_init', 'no' ) ) {
 	// Add and Manage options.
 	require_once 'wcj-options.php';
 
-	// Admin.
-	require_once 'class-wcj-admin.php';
+	if ( is_admin() ) {
+		// Admin.
+		require_once 'class-wcj-admin.php';
 
-	// Settings manager.
-	require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-settings-manager.php';
+		// Settings manager.
+		require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-settings-manager.php';
+	}
 
 	// Loaded action.
 	do_action( 'wcj_loaded' );
@@ -146,11 +144,13 @@ if ( 'no' === wcj_get_option( 'wcj_load_modules_on_init', 'no' ) ) {
 			// Add and Manage options.
 			require_once 'wcj-options.php';
 
-			// Admin.
-			require_once 'class-wcj-admin.php';
+			if ( is_admin() ) {
+				// Admin.
+				require_once 'class-wcj-admin.php';
 
-			// Settings manager.
-			require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-settings-manager.php';
+				// Settings manager.
+				require_once WCJ_FREE_PLUGIN_PATH . '/includes/admin/class-wcj-settings-manager.php';
+			}
 
 			// Loaded action.
 			do_action( 'wcj_loaded' );

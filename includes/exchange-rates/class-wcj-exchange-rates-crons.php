@@ -51,8 +51,10 @@ if ( ! class_exists( 'WCJ_Exchange_Rates_Crons' ) ) :
 					);
 				}
 			);
-			add_action( 'init', array( $this, 'schedule_the_events' ) );
-			add_action( 'admin_init', array( $this, 'schedule_the_events' ) );
+			if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+				add_action( 'init', array( $this, 'schedule_the_events' ) );
+			}
+			add_action( 'wcj_version_updated', array( $this, 'schedule_the_events' ) );
 			add_action( 'auto_update_exchange_rates_hook', array( $this, 'update_the_exchange_rates' ) );
 			add_filter( 'cron_schedules', array( $this, 'cron_add_custom_intervals' ) );
 		}
@@ -60,7 +62,7 @@ if ( ! class_exists( 'WCJ_Exchange_Rates_Crons' ) ) :
 		/**
 		 * On an early action hook, check if the hook is scheduled - if not, schedule it.
 		 *
-		 * @version 2.5.5
+		 * @version 10.2.0
 		 */
 		public function schedule_the_events() {
 			$selected_interval = wcj_get_option( 'wcj_currency_exchange_rates_auto', 'daily' );
@@ -68,10 +70,17 @@ if ( ! class_exists( 'WCJ_Exchange_Rates_Crons' ) ) :
 				$event_hook      = 'auto_update_exchange_rates_hook';
 				$event_timestamp = wp_next_scheduled( $event_hook, array( $interval ) );
 				if ( $selected_interval === $interval ) {
-					update_option( 'wcj_currency_exchange_rate_cron_time', $event_timestamp );
+					$next_value = $event_timestamp ? (string) $event_timestamp : '';
+					if ( (string) get_option( 'wcj_currency_exchange_rate_cron_time', '' ) !== $next_value ) {
+						update_option( 'wcj_currency_exchange_rate_cron_time', $next_value );
+					}
 				}
 				if ( ! $event_timestamp && $selected_interval === $interval ) {
-					wp_schedule_event( time(), $selected_interval, $event_hook, array( $selected_interval ) );
+					$scheduled_at = time();
+					wp_schedule_event( $scheduled_at, $selected_interval, $event_hook, array( $selected_interval ) );
+					if ( (string) get_option( 'wcj_currency_exchange_rate_cron_time', '' ) !== (string) $scheduled_at ) {
+						update_option( 'wcj_currency_exchange_rate_cron_time', (string) $scheduled_at );
+					}
 				} elseif ( $event_timestamp && $selected_interval !== $interval ) {
 					wp_unschedule_event( $event_timestamp, $event_hook, array( $interval ) );
 				}

@@ -70,6 +70,7 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 				if ( 'yes' === wcj_get_option( 'wcj_max_products_per_user_global_enabled', 'no' ) || 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_max_products_per_user_local_enabled', 'no' ) ) ) {
 					add_action( 'woocommerce_checkout_process', array( $this, 'check_cart_quantities' ), PHP_INT_MAX );
 					add_action( 'woocommerce_before_cart', array( $this, 'check_cart_quantities' ), PHP_INT_MAX );
+					add_action( 'woocommerce_store_api_cart_errors', array( $this, 'check_store_api_cart_errors' ), PHP_INT_MAX, 2 );
 					if ( 'yes' === wcj_get_option( 'wcj_max_products_per_user_stop_from_adding_to_cart', 'no' ) ) {
 						add_filter( 'woocommerce_add_to_cart_validation', array( $this, 'validate_on_add_to_cart' ), PHP_INT_MAX, 3 );
 					}
@@ -79,6 +80,8 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 					if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_max_products_per_user_local_enabled', 'no' ) ) ) {
 						add_action( 'add_meta_boxes', array( $this, 'add_meta_box' ) );
 						add_action( 'save_post_product', array( $this, 'save_meta_box' ), PHP_INT_MAX, 2 );
+						add_action( 'updated_post_meta', array( $this, 'maybe_queue_product_backfill_on_limit_change' ), 10, 4 );
+						add_action( 'added_post_meta', array( $this, 'maybe_queue_product_backfill_on_limit_change' ), 10, 4 );
 					}
 				}
 				$this->order_status = wcj_get_option( 'wcj_max_products_per_user_order_status', array( 'wc-completed' ) );
@@ -89,10 +92,12 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 					$status = substr( $status, 3 );
 					add_action( 'woocommerce_order_status_' . $status, array( $this, 'save_quantities' ), PHP_INT_MAX );
 				}
+				add_action( 'wcj_max_products_per_user_backfill_product', array( $this, 'process_product_backfill_batch' ), 10, 2 );
 				add_filter( 'woocommerce_duplicate_product_exclude_meta', array( $this, 'wcj_filter_woocommerce_duplicate_product_exclude_meta' ), 10, 1 );
 				add_action( 'add_meta_boxes', array( $this, 'add_report_meta_box' ) );
 				add_action( 'admin_init', array( $this, 'calculate_data' ) );
 				add_action( 'admin_notices', array( $this, 'calculate_data_notice' ) );
+				add_action( 'admin_notices', array( $this, 'render_backfill_status_notice' ) );
 			}
 		}
 
@@ -124,10 +129,87 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 		 * @param int    $product_id defines the product_id.
 		 * @param int    $quantity defines the quantity.
 		 */
+		/**
+		 * Aggregate cart item quantities by parent product ID so variations cannot bypass per-product limits.
+		 *
+		 * @since 10.2.0
+		 * @param WC_Cart|null $cart WooCommerce cart object.
+		 * @return array<int, int> Map of parent product ID => total cart quantity.
+		 */
+		protected function get_parent_cart_quantities( $cart = null ) {
+			$totals = array();
+			$cart   = ( $cart instanceof WC_Cart ) ? $cart : ( isset( WC()->cart ) ? WC()->cart : null );
+			if ( ! $cart || ! method_exists( $cart, 'get_cart' ) ) {
+				return $totals;
+			}
+			foreach ( $cart->get_cart() as $cart_item ) {
+				$pid = isset( $cart_item['product_id'] ) ? absint( $cart_item['product_id'] ) : 0;
+				$qty = isset( $cart_item['quantity'] ) ? (int) $cart_item['quantity'] : 0;
+				if ( $pid > 0 && $qty > 0 ) {
+					if ( ! isset( $totals[ $pid ] ) ) {
+						$totals[ $pid ] = 0;
+					}
+					$totals[ $pid ] += $qty;
+				}
+			}
+			return $totals;
+		}
+
+		/**
+		 * Enforce purchase limits during WooCommerce Cart & Checkout Blocks Store API validation.
+		 *
+		 * @since 10.2.0
+		 * @param WP_Error $cart_errors Store API cart errors object.
+		 * @param WC_Cart  $cart        Current WooCommerce cart.
+		 * @return void
+		 */
+		public function check_store_api_cart_errors( $cart_errors, $cart ) {
+			if ( ! ( $cart_errors instanceof WP_Error ) ) {
+				return;
+			}
+			$current_user_id = wcj_get_current_user_id();
+			if ( 0 === $current_user_id ) {
+				return;
+			}
+			$parent_quantities = $this->get_parent_cart_quantities( $cart );
+			foreach ( $parent_quantities as $_product_id => $cart_item_quantity ) {
+				$max_qty = (int) $this->get_max_qty( $_product_id );
+				if ( $max_qty <= 0 ) {
+					continue;
+				}
+				$user_already_bought = 0;
+				$users_quantities    = get_post_meta( $_product_id, '_wcj_max_products_per_user_report', true );
+				if ( is_array( $users_quantities ) && isset( $users_quantities[ $current_user_id ] ) ) {
+					$user_already_bought = (int) $users_quantities[ $current_user_id ];
+				}
+				if ( ( $user_already_bought + $cart_item_quantity ) > $max_qty ) {
+					$product         = wc_get_product( $_product_id );
+					$product_title   = $product ? $product->get_title() : '';
+					$replaced_values = array(
+						'%max_qty%'            => $max_qty,
+						'%product_title%'      => $product_title,
+						'%qty_already_bought%' => $user_already_bought,
+						'%remaining_qty%'      => max( ( $max_qty - $user_already_bought ), 0 ),
+					);
+					$message         = wcj_get_option(
+						'wcj_max_products_per_user_message',
+						__( 'You can only buy maximum %max_qty% pcs. of %product_title% (you already bought %qty_already_bought% pcs.).', 'woocommerce-jetpack' )
+					);
+					$message         = trim( wp_strip_all_tags( str_replace( array_keys( $replaced_values ), $replaced_values, $message ) ) );
+					$cart_errors->add( 'wcj_max_products_per_user_exceeded_' . $_product_id, $message );
+				}
+			}
+		}
+
 		public function validate_on_add_to_cart( $passed, $product_id, $quantity ) {
+			// Normalize variation ID to parent product ID so limits and purchase history match.
+			$product_obj = wc_get_product( $product_id );
+			if ( $product_obj && $product_obj->is_type( 'variation' ) && $product_obj->get_parent_id() > 0 ) {
+				$product_id = (int) $product_obj->get_parent_id();
+			}
 			// Get max quantity (for current product).
-			$max_qty = $this->get_max_qty( $product_id );
-			if ( 0 === ( $max_qty ) ) {
+			$max_qty = (int) $this->get_max_qty( $product_id );
+			if ( $max_qty <= 0 ) {
 				return $passed; // no max qty set for current product.
 			}
 			// Get quantity already bought (for current user / current product).
@@ -140,18 +222,9 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 			if ( ( $users_quantities ) && isset( $users_quantities[ $current_user_id ] ) ) {
 				$user_already_bought = $users_quantities[ $current_user_id ];
 			}
-			// Get quantity in cart (for current product).
-			$currently_in_cart = 0;
-			if ( isset( WC()->cart ) ) {
-				$cart_item_quantities = WC()->cart->get_cart_item_quantities();
-				if ( ! empty( $cart_item_quantities ) && is_array( $cart_item_quantities ) ) {
-					foreach ( $cart_item_quantities as $_product_id => $cart_item_quantity ) {
-						if ( $_product_id === $product_id ) {
-							$currently_in_cart += $cart_item_quantity;
-						}
-					}
-				}
-			}
+			// Get quantity in cart aggregated by parent product ID (covers all variations).
+			$parent_quantities = $this->get_parent_cart_quantities();
+			$currently_in_cart = isset( $parent_quantities[ $product_id ] ) ? (int) $parent_quantities[ $product_id ] : 0;
 			// Validate.
 			if ( ( $currently_in_cart + $user_already_bought + $quantity ) > $max_qty ) {
 				$product         = wc_get_product( $product_id );
@@ -193,36 +266,38 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 		/**
 		 * Calculate_data.
 		 *
-		 * @version 7.1.4
+		 * @version 10.2.0
 		 * @since   3.5.0
 		 * @todo    reset `wcj_max_products_per_user_report` and `wcj_max_products_per_user_saved` meta
 		 */
 		public function calculate_data() {
 			$wpnonce = isset( $_REQUEST['wcj-cat-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj-cat-nonce'] ), 'wcj-cat-nonce' ) : false;
-			if ( $wpnonce && isset( $_GET['wcj_max_products_per_user_calculate_data'] ) ) {
+			// phpcs:ignore WordPress.WP.Capabilities.Unknown
+			if ( $wpnonce && isset( $_GET['wcj_max_products_per_user_calculate_data'] ) && current_user_can( 'manage_woocommerce' ) ) {
 				$offset       = 0;
 				$block_size   = 512;
 				$total_orders = 0;
 				while ( true ) {
 					if ( true === wcj_is_hpos_enabled() ) {
-						$args  = array(
-							'type'           => 'shop_order',
-							'status'         => $this->order_status,
-							'posts_per_page' => $block_size,
-							'orderby'        => 'ID',
-							'order'          => 'DESC',
-							'offset'         => $offset,
-							'fields'         => 'ids',
+						$args      = array(
+							'type'    => 'shop_order',
+							'status'  => $this->order_status,
+							'limit'   => $block_size,
+							'orderby' => 'ID',
+							'order'   => 'DESC',
+							'offset'  => $offset,
+							'return'  => 'ids',
 						);
-						$order = wc_get_orders( $args );
-						if ( ! $order ) {
+						$order_ids = wc_get_orders( $args );
+						if ( empty( $order_ids ) || ! is_array( $order_ids ) ) {
 							break;
 						}
-						$i = 0;
-						foreach ( $order as $order_id ) {
-							$this->save_quantities( $order[ $i ]->id );
+						foreach ( $order_ids as $order_id ) {
+							$this->save_quantities( absint( $order_id ) );
 							++$total_orders;
-							++$i;
+						}
+						if ( count( $order_ids ) < $block_size ) {
+							break;
 						}
 					} else {
 						$args = array(
@@ -239,8 +314,11 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 							break;
 						}
 						foreach ( $loop->posts as $_order_id ) {
-							$this->save_quantities( $_order_id );
+							$this->save_quantities( absint( $_order_id ) );
 							++$total_orders;
+						}
+						if ( count( $loop->posts ) < $block_size ) {
+							break;
 						}
 					}
 					$offset += $block_size;
@@ -253,6 +331,163 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 					)
 				);
 				exit;
+			}
+		}
+
+		/**
+		 * Queue a batched background backfill whenever a positive per-product limit is added/updated
+		 * while scoped tracking ("Track Only Products with Limits") is enabled.
+		 *
+		 * @since 10.2.0
+		 * @param int    $meta_id    Meta ID.
+		 * @param int    $object_id  Product ID.
+		 * @param string $meta_key   Meta key.
+		 * @param mixed  $meta_value New meta value.
+		 * @return void
+		 */
+		public function maybe_queue_product_backfill_on_limit_change( $meta_id, $object_id, $meta_key, $meta_value ) {
+			unset( $meta_id );
+			if ( '_wcj_max_products_per_user_qty' !== $meta_key ) {
+				return;
+			}
+			if ( 'yes' !== wcj_get_option( 'wcj_max_products_per_user_track_only_limited', 'yes' ) ) {
+				return;
+			}
+			$product_id = absint( $object_id );
+			if ( $product_id <= 0 || (int) $meta_value <= 0 || 'product' !== get_post_type( $product_id ) ) {
+				return;
+			}
+			$status = array(
+				'product_id' => $product_id,
+				'title'      => get_the_title( $product_id ),
+				'state'      => 'running',
+				'processed'  => 0,
+				'updated_at' => time(),
+			);
+			update_option( 'wcj_max_products_per_user_backfill_status', $status, false );
+			if ( ! wp_next_scheduled( 'wcj_max_products_per_user_backfill_product', array( $product_id, 0 ) ) ) {
+				wp_schedule_single_event( time() + 2, 'wcj_max_products_per_user_backfill_product', array( $product_id, 0 ) );
+			}
+		}
+
+		/**
+		 * Process one batched chunk of historical orders for a newly limited product.
+		 *
+		 * @since 10.2.0
+		 * @param int $product_id Target product ID.
+		 * @param int $offset     Pagination offset.
+		 * @return void
+		 */
+		public function process_product_backfill_batch( $product_id, $offset = 0 ) {
+			$product_id = absint( $product_id );
+			$offset     = max( 0, absint( $offset ) );
+			$batch_size = (int) apply_filters( 'wcj_max_products_per_user_backfill_batch_size', 200 );
+			if ( $batch_size < 1 ) {
+				$batch_size = 200;
+			}
+			$order_ids = array();
+			if ( true === wcj_is_hpos_enabled() ) {
+				$order_ids = wc_get_orders(
+					array(
+						'type'    => 'shop_order',
+						'status'  => $this->order_status,
+						'limit'   => $batch_size,
+						'orderby' => 'ID',
+						'order'   => 'DESC',
+						'offset'  => $offset,
+						'return'  => 'ids',
+					)
+				);
+			} else {
+				$loop      = new WP_Query(
+					array(
+						'post_type'      => 'shop_order',
+						'post_status'    => $this->order_status,
+						'posts_per_page' => $batch_size,
+						'orderby'        => 'ID',
+						'order'          => 'DESC',
+						'offset'         => $offset,
+						'fields'         => 'ids',
+					)
+				);
+				$order_ids = is_array( $loop->posts ) ? $loop->posts : array();
+			}
+
+			$count = 0;
+			if ( is_array( $order_ids ) ) {
+				foreach ( $order_ids as $order_id ) {
+					$this->save_quantities( absint( $order_id ) );
+					++$count;
+				}
+			}
+
+			$status = get_option( 'wcj_max_products_per_user_backfill_status', array() );
+			if ( ! is_array( $status ) ) {
+				$status = array();
+			}
+			$processed = ( isset( $status['processed'] ) ? (int) $status['processed'] : 0 ) + $count;
+
+			if ( $count >= $batch_size ) {
+				$status['product_id'] = $product_id;
+				$status['title']      = get_the_title( $product_id );
+				$status['state']      = 'running';
+				$status['processed']  = $processed;
+				$status['updated_at'] = time();
+				update_option( 'wcj_max_products_per_user_backfill_status', $status, false );
+				wp_schedule_single_event( time() + 5, 'wcj_max_products_per_user_backfill_product', array( $product_id, $offset + $batch_size ) );
+			} else {
+				$status['product_id'] = $product_id;
+				$status['title']      = get_the_title( $product_id );
+				$status['state']      = 'done';
+				$status['processed']  = $processed;
+				$status['updated_at'] = time();
+				update_option( 'wcj_max_products_per_user_backfill_status', $status, false );
+			}
+		}
+
+		/**
+		 * Render calm admin status notice for background product limit backfill.
+		 *
+		 * @since 10.2.0
+		 * @return void
+		 */
+		public function render_backfill_status_notice() {
+			// phpcs:ignore WordPress.WP.Capabilities.Unknown
+			if ( ! current_user_can( 'manage_woocommerce' ) ) {
+				return;
+			}
+			$status = get_option( 'wcj_max_products_per_user_backfill_status', array() );
+			if ( ! is_array( $status ) || empty( $status['state'] ) || empty( $status['title'] ) ) {
+				return;
+			}
+			$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+			if ( $screen && ! in_array( $screen->id, array( 'product', 'edit-product' ), true ) && false === strpos( (string) $screen->id, 'wcj' ) ) {
+				return;
+			}
+			if ( 'running' === $status['state'] ) {
+				printf(
+					'<div class="notice notice-info inline"><p>%s</p></div>',
+					esc_html(
+						sprintf(
+							/* translators: %s: product title */
+							__( 'Limit saved. Booster is counting past orders for "%s". Until this finishes, earlier purchases may not count toward the limit.', 'woocommerce-jetpack' ),
+							$status['title']
+						)
+					)
+				);
+			} elseif ( 'done' === $status['state'] ) {
+				printf(
+					'<div class="notice notice-success inline is-dismissible"><p>%s</p></div>',
+					esc_html(
+						sprintf(
+							/* translators: 1: product title, 2: processed order count */
+							__( 'Past order counts updated for "%1$s" (%2$d order(s) checked).', 'woocommerce-jetpack' ),
+							$status['title'],
+							isset( $status['processed'] ) ? (int) $status['processed'] : 0
+						)
+					)
+				);
+				delete_option( 'wcj_max_products_per_user_backfill_status' );
 			}
 		}
 
@@ -310,59 +545,111 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 		/**
 		 * Save_quantities.
 		 *
-		 * @version 7.1.4
+		 * Track 1 conservative optimization (zero DB schema migration):
+		 * - Skips unlimited products and guest orders when track_only_limited is enabled (filterable).
+		 * - Aggregates duplicate line items per parent product ID before writing postmeta once.
+		 * - Performs zero DB writes on untracked/guest orders.
+		 * - Persists both _wcj_max_products_per_user_saved='yes' and _wcj_max_products_per_user_saved_products
+		 *   on tracked orders so downgrading to 10.1.0/9.0.0 produces 0 double-counts while allowing
+		 *   newly limited products in mixed orders to be backfilled safely.
+		 * - Suppresses redundant HPOS full order save around save_meta_data().
+		 *
+		 * @version 10.2.0
 		 * @since   3.5.0
 		 * @param int $order_id defines the order_id.
 		 */
 		public function save_quantities( $order_id ) {
 			$order = wcj_get_order( $order_id );
-			if ( $order && false !== $order ) {
-				if ( true === wcj_is_hpos_enabled() ) {
-					if ( 'yes' !== $order->get_meta( '_wcj_max_products_per_user_saved' ) ) {
-						if ( count( $order->get_items() ) > 0 ) {
-							$user_id = ( WCJ_IS_WC_VERSION_BELOW_3 ? $order->customer_user : $order->get_customer_id() );
-							foreach ( $order->get_items() as $item ) {
-								$product = $item->get_product();
-								if ( $item->is_type( 'line_item' ) && ( $product ) ) {
-									$product_id       = wcj_get_product_id_or_variation_parent_id( $product );
-									$product_qty      = $item->get_quantity();
-									$users_quantities = get_post_meta( $product_id, '_wcj_max_products_per_user_report', true );
-									if ( '' === ( $users_quantities ) ) {
-										$users_quantities = array();
-									}
-									if ( isset( $users_quantities[ $user_id ] ) ) {
-										$product_qty += $users_quantities[ $user_id ];
-									}
-									$users_quantities[ $user_id ] = $product_qty;
-									update_post_meta( $product_id, '_wcj_max_products_per_user_report', $users_quantities );
-								}
-							}
-						}
-						$order->update_meta_data( '_wcj_max_products_per_user_saved', 'yes' );
-						$order->save();
-					}
-				} elseif ( 'yes' !== get_post_meta( $order_id, '_wcj_max_products_per_user_saved', true ) ) {
+			if ( ! $order || false === $order ) {
+				return;
+			}
 
-					if ( count( $order->get_items() ) > 0 ) {
-						$user_id = ( WCJ_IS_WC_VERSION_BELOW_3 ? $order->customer_user : $order->get_customer_id() );
-						foreach ( $order->get_items() as $item ) {
-							$product = $item->get_product();
-							if ( $item->is_type( 'line_item' ) && ( $product ) ) {
-								$product_id       = wcj_get_product_id_or_variation_parent_id( $product );
-								$product_qty      = $item->get_quantity();
-								$users_quantities = get_post_meta( $product_id, '_wcj_max_products_per_user_report', true );
-								if ( '' === ( $users_quantities ) ) {
-									$users_quantities = array();
-								}
-								if ( isset( $users_quantities[ $user_id ] ) ) {
-									$product_qty += $users_quantities[ $user_id ];
-								}
-								$users_quantities[ $user_id ] = $product_qty;
-								update_post_meta( $product_id, '_wcj_max_products_per_user_report', $users_quantities );
-							}
-						}
-					}
-						update_post_meta( $order_id, '_wcj_max_products_per_user_saved', 'yes' );
+			$track_only_limited = ( 'yes' === wcj_get_option( 'wcj_max_products_per_user_track_only_limited', 'yes' ) );
+			$user_id            = (int) ( WCJ_IS_WC_VERSION_BELOW_3 ? $order->customer_user : $order->get_customer_id() );
+			$track_guests       = (bool) apply_filters( 'wcj_max_products_per_user_track_guests', ! $track_only_limited, $order );
+			if ( 0 === $user_id && ! $track_guests ) {
+				return;
+			}
+
+			$is_hpos        = ( true === wcj_is_hpos_enabled() );
+			$saved_flag     = $is_hpos
+				? $order->get_meta( '_wcj_max_products_per_user_saved' )
+				: get_post_meta( $order_id, '_wcj_max_products_per_user_saved', true );
+			$saved_products = $is_hpos
+				? $order->get_meta( '_wcj_max_products_per_user_saved_products' )
+				: get_post_meta( $order_id, '_wcj_max_products_per_user_saved_products', true );
+
+			if ( 'yes' === $saved_flag && ! is_array( $saved_products ) ) {
+				return;
+			}
+			$saved_products = is_array( $saved_products ) ? $saved_products : array();
+
+			$items = $order->get_items();
+			if ( empty( $items ) ) {
+				return;
+			}
+
+			$qty_by_product = array();
+			foreach ( $items as $item ) {
+				if ( ! $item->is_type( 'line_item' ) ) {
+					continue;
+				}
+				$product = $item->get_product();
+				if ( ! $product ) {
+					continue;
+				}
+				$product_id = absint( wcj_get_product_id_or_variation_parent_id( $product ) );
+				if ( $product_id <= 0 || isset( $saved_products[ $product_id ] ) ) {
+					continue;
+				}
+				$has_limit    = ( (int) $this->get_max_qty( $product_id ) > 0 );
+				$should_track = (bool) apply_filters(
+					'wcj_max_products_per_user_should_track_product',
+					( ! $track_only_limited || $has_limit ),
+					$product_id,
+					$order,
+					$user_id
+				);
+				if ( ! $should_track ) {
+					continue;
+				}
+				$qty_by_product[ $product_id ] = ( isset( $qty_by_product[ $product_id ] ) ? $qty_by_product[ $product_id ] : 0 ) + (int) $item->get_quantity();
+			}
+
+			if ( empty( $qty_by_product ) ) {
+				return;
+			}
+
+			foreach ( $qty_by_product as $product_id => $qty_delta ) {
+				$users_quantities = get_post_meta( $product_id, '_wcj_max_products_per_user_report', true );
+				if ( ! is_array( $users_quantities ) ) {
+					$users_quantities = array();
+				}
+				$existing                     = isset( $users_quantities[ $user_id ] ) ? (int) $users_quantities[ $user_id ] : 0;
+				$users_quantities[ $user_id ] = $existing + $qty_delta;
+				update_post_meta( $product_id, '_wcj_max_products_per_user_report', $users_quantities );
+				$saved_products[ $product_id ] = 1;
+			}
+
+			if ( $is_hpos ) {
+				$order->update_meta_data( '_wcj_max_products_per_user_saved', 'yes' );
+				if ( $track_only_limited ) {
+					$order->update_meta_data( '_wcj_max_products_per_user_saved_products', $saved_products );
+				} else {
+					$order->delete_meta_data( '_wcj_max_products_per_user_saved_products' );
+				}
+				add_filter( 'woocommerce_orders_table_datastore_should_save_after_meta_change', '__return_false', 9999 );
+				try {
+					$order->save_meta_data();
+				} finally {
+					remove_filter( 'woocommerce_orders_table_datastore_should_save_after_meta_change', '__return_false', 9999 );
+				}
+			} else {
+				update_post_meta( $order_id, '_wcj_max_products_per_user_saved', 'yes' );
+				if ( $track_only_limited ) {
+					update_post_meta( $order_id, '_wcj_max_products_per_user_saved_products', $saved_products );
+				} else {
+					delete_post_meta( $order_id, '_wcj_max_products_per_user_saved_products' );
 				}
 			}
 		}
@@ -431,14 +718,14 @@ if ( ! class_exists( 'WCJ_Max_Products_Per_User' ) ) :
 			if ( 0 === ( $current_user_id ) ) {
 				return $result;
 			}
-			$cart_item_quantities = WC()->cart->get_cart_item_quantities();
+			$cart_item_quantities = $this->get_parent_cart_quantities();
 			if ( empty( $cart_item_quantities ) || ! is_array( $cart_item_quantities ) ) {
 				return $result;
 			}
 			$is_cart = ( function_exists( 'is_cart' ) && is_cart() );
 			foreach ( $cart_item_quantities as $_product_id => $cart_item_quantity ) {
-				$max_qty = $this->get_max_qty( $_product_id );
-				if ( 0 === ( $max_qty ) ) {
+				$max_qty = (int) $this->get_max_qty( $_product_id );
+				if ( $max_qty <= 0 ) {
 					continue;
 				}
 				$user_already_bought = 0;

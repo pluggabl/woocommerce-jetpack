@@ -70,7 +70,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 			return array(
 				'slug'        => self::slug(),
 				'title'       => __( 'EU VAT Number', 'woocommerce-jetpack' ),
-				'description' => __( 'Collect & validate B2B EU VAT numbers via VIES and exempt cross-border tax on Classic Checkout.', 'woocommerce-jetpack' ),
+				'description' => __( 'Collect & validate B2B EU VAT numbers via VIES and exempt cross-border tax on Classic & Block Checkout.', 'woocommerce-jetpack' ),
 				'engine'      => __( 'B2B Tax Exemption Preview', 'woocommerce-jetpack' ),
 			);
 		}
@@ -156,7 +156,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 				'enabled'           => array(
 					'goes_live'        => true,
 					'stored_on_orders' => true,
-					'impact'           => __( 'Adds EU VAT field to Classic Checkout and saves entered VAT numbers onto WooCommerce orders.', 'woocommerce-jetpack' ),
+					'impact'           => __( 'Adds EU VAT field to Classic & Block Checkout and saves entered VAT numbers onto WooCommerce orders.', 'woocommerce-jetpack' ),
 				),
 				'field_label'       => array(
 					'goes_live'        => true,
@@ -171,7 +171,7 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 				'validate'          => array(
 					'goes_live'        => true,
 					'stored_on_orders' => true,
-					'impact'           => __( 'Validates entered numbers live via EU VIES (blocks checkout if VIES fails/invalid when active).', 'woocommerce-jetpack' ),
+					'impact'           => __( 'Validates entered numbers live via EU VIES with caching (proceeds with VAT charged if VIES is temporarily unavailable).', 'woocommerce-jetpack' ),
 				),
 				'not_valid_message' => array(
 					'goes_live' => true,
@@ -276,8 +276,8 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 			$diagnostics = array();
 			if ( ! $preview_mode && $is_blocks ) {
 				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Block Checkout detected: Booster EU VAT Number only supports Classic Checkout ([woocommerce_checkout] shortcode). Shoppers on Checkout Block will NOT see the VAT field or receive tax exemption.', 'woocommerce-jetpack' ),
+					'level' => 'info',
+					'text'  => __( 'Checkout Block detected: Booster EU VAT Number supports both Classic Checkout and WooCommerce Checkout Block (displayed in the Contact section).', 'woocommerce-jetpack' ),
 				);
 			}
 			if ( ! $taxes_on || 0 === $eu_rates ) {
@@ -298,28 +298,16 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 					),
 				);
 			}
-			if ( in_array( $method, array( 'curl', 'file_get_contents' ), true ) ) {
-				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Preferred VIES lookup method is set to REST (cURL/file_get_contents). If the EU VIES server times out, REST lookup can fail harshly — switch to SOAP for safer fallback.', 'woocommerce-jetpack' ),
-				);
-			}
-			if ( $enabled_live && $skip_absent ) {
-				$diagnostics[] = array(
-					'level' => 'warning',
-					'text'  => __( 'Skip Countries option has never been saved: Booster native runtime defaults it to "no", which exempts Norway (NO) numbers automatically. Publish any update here to lock Skip Countries safely to empty.', 'woocommerce-jetpack' ),
-				);
-			}
 			if ( ! empty( $store_ctx['has_page_cache'] ) ) {
 				$diagnostics[] = array(
 					'level' => 'info',
-					'text'  => __( 'EU VAT uses PHP sessions to remember validated numbers. Ensure Cart & Checkout pages bypass full-page caching.', 'woocommerce-jetpack' ),
+					'text'  => __( 'EU VAT uses WooCommerce sessions by default to remember validated numbers. Ensure Cart & Checkout pages bypass full-page caching.', 'woocommerce-jetpack' ),
 				);
 			}
 			if ( ! $is_pro && 'yes' === $eu_only_raw ) {
 				$diagnostics[] = array(
 					'level' => 'info',
-					'text'  => __( 'Saved EU-Only billing visibility option is still active at runtime in Free and preserved untouched unless reset in Classic View.', 'woocommerce-jetpack' ),
+					'text'  => __( 'Saved EU-Only billing visibility option requires Booster Plus or Elite to hide the VAT field for non-EU countries.', 'woocommerce-jetpack' ),
 				);
 			}
 			if ( ( ! $is_pro && ( 'yes' === $preserve_raw || 'yes' === $check_ip_raw ) ) || ( self::is_elite() && ! empty( $role_gate ) ) ) {
@@ -500,9 +488,9 @@ if ( ! class_exists( 'WCJ_V10_Editor_EU_VAT' ) ) :
 					} elseif ( 'vies_down' === $scenario ) {
 						$vies_status = 'unavailable';
 						$tax_exempt  = false;
+						$checkout_ok = true;
 						if ( $validate ) {
-							$checkout_ok = false;
-							$notice      = __( 'VIES unreachable: Checkout blocks EU order unless Validate is turned off or buyer clears VAT.', 'woocommerce-jetpack' );
+							$notice = __( "We couldn't verify this VAT number right now. You can order with VAT included, or try again in a few minutes.", 'woocommerce-jetpack' );
 						} else {
 							$notice = __( 'Validation Off: standard VAT charged despite VIES outage.', 'woocommerce-jetpack' );
 						}

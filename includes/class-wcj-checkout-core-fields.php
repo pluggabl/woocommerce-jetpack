@@ -263,7 +263,9 @@ if ( ! class_exists( 'WCJ_Checkout_Core_Fields' ) ) :
 					}
 				}
 			}
-			wcj_session_set( 'wcj_checkout_fields', $checkout_fields );
+			if ( function_exists( 'is_checkout' ) && is_checkout() ) {
+				wcj_session_set( 'wcj_checkout_fields', $checkout_fields );
+			}
 			return $checkout_fields;
 		}
 

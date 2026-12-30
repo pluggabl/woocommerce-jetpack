@@ -81,11 +81,17 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 				add_action( 'wp_ajax_wcj_validate_eu_vat_number', array( $this, 'wcj_validate_eu_vat_number' ) );
 				add_action( 'wp_ajax_nopriv_wcj_validate_eu_vat_number', array( $this, 'wcj_validate_eu_vat_number' ) );
 				add_filter( 'wp', array( $this, 'maybe_exclude_vat' ), PHP_INT_MAX );
+				add_action( 'woocommerce_before_calculate_totals', array( $this, 'maybe_exclude_vat' ), 1 );
 				add_filter( 'woocommerce_cart_tax_totals', array( $this, 'maybe_remove_tax_totals' ), 1 );
 				add_filter( 'woocommerce_calculated_total', array( $this, 'maybe_recalculate_tax_totals' ), 1, 2 );
 				add_action( 'woocommerce_after_checkout_validation', array( $this, 'checkout_validate_vat' ), PHP_INT_MAX );
+				add_action( 'woocommerce_checkout_order_created', array( $this, 'maybe_note_unverified_vat_on_order' ), 10, 1 );
 				add_filter( 'woocommerce_customer_meta_fields', array( $this, 'add_eu_vat_number_customer_meta_field' ) );
 				add_filter( 'default_checkout_billing_eu_vat_number', array( $this, 'add_default_checkout_billing_eu_vat_number' ), PHP_INT_MAX, 2 );
+
+				// Checkout Block integration.
+				require_once __DIR__ . '/blocks/class-wcj-eu-vat-number-blocks.php';
+				new WCJ_EU_VAT_Number_Blocks( $this );
 
 				if ( 'after_order_table' === wcj_get_option( 'wcj_eu_vat_number_display_position', 'after_order_table' ) ) {
 					add_action( 'woocommerce_order_details_after_order_table', array( $this, 'add_eu_vat_number_to_order_display' ), PHP_INT_MAX );
@@ -463,21 +469,24 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		/**
 		 * Start_session.
 		 *
-		 * @version 7.1.6
+		 * Lazy checkout session sync: never starts a session on anonymous browse pages.
+		 *
+		 * @version 10.2.0
 		 */
 		public function start_session() {
 			if ( is_admin() ) {
 				return;
 			}
-			wcj_session_maybe_start();
 			$args = array();
-			if ( isset( $_REQUEST['post_data'] ) ) {
+			if ( isset( $_REQUEST['post_data'] ) && is_string( $_REQUEST['post_data'] ) ) {
+				wcj_session_maybe_start();
 				parse_str( sanitize_text_field( wp_unslash( $_REQUEST['post_data'] ) ), $args );
 				$wpnonce = isset( $args['woocommerce-process-checkout-nonce'] ) ? wp_verify_nonce( sanitize_key( $args['woocommerce-process-checkout-nonce'] ), 'woocommerce-process_checkout' ) : false;
 				if ( 'yes' !== wcj_get_option( 'wcj_eu_vat_number_apply_country_code', 'no' ) ) {
 					if ( $wpnonce && isset( $args['billing_eu_vat_number'] ) && wcj_session_get( 'wcj_eu_vat_number_to_check' ) !== $args['billing_eu_vat_number'] ) {
 						wcj_session_set( 'wcj_is_eu_vat_number_valid', null );
 						wcj_session_set( 'wcj_eu_vat_number_to_check', null );
+						wcj_session_set( 'wcj_eu_vat_unverified', 'no' );
 					}
 				}
 			}
@@ -486,18 +495,20 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		/**
 		 * Restrictive_loading_valid.
 		 *
-		 * @version 4.9.0
+		 * @version 10.2.0
 		 * @since   4.9.0
 		 *
 		 * @return bool
 		 */
 		public function restrictive_loading_valid() {
 			$restrictive_loading_conditions = wcj_get_option( 'wcj_eu_vat_number_restrictive_loading', array() );
-			if ( empty( $restrictive_loading_conditions ) ) {
-				return true;
+			if ( empty( $restrictive_loading_conditions ) || ! is_array( $restrictive_loading_conditions ) ) {
+				$default_load = ( function_exists( 'is_checkout' ) && is_checkout() )
+					|| ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_disable_for_valid_on_cart', 'no' ) && function_exists( 'is_cart' ) && is_cart() );
+				return (bool) apply_filters( 'wcj_eu_vat_number_enqueue_assets', $default_load );
 			}
 			foreach ( $restrictive_loading_conditions as $condition ) {
-				if ( $condition() ) {
+				if ( is_string( $condition ) && function_exists( $condition ) && $condition() ) {
 					return true;
 				}
 			}
@@ -507,7 +518,7 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		/**
 		 * Enqueue_scripts.
 		 *
-		 * @version 7.1.6
+		 * @version 10.2.0
 		 */
 		public function enqueue_scripts() {
 			if (
@@ -516,29 +527,45 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 			) {
 				return;
 			}
-			wp_enqueue_script( 'wcj-eu-vat-number', wcj_plugin_url() . '/includes/js/wcj-eu-vat-number.js', array(), time(), true );
+			$show_eu_only = apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_show_vat_field_for_eu_only', 'no' ) );
+			wp_enqueue_script( 'wcj-eu-vat-number', wcj_plugin_url() . '/includes/js/wcj-eu-vat-number.js', array( 'jquery' ), w_c_j()->version, true );
 			wp_localize_script(
 				'wcj-eu-vat-number',
 				'ajax_object',
 				array(
 					'ajax_url'                          => admin_url( 'admin-ajax.php' ),
 					'eu_countries'                      => wcj_get_european_union_countries(),
-					'show_vat_field_for_eu_only'        => wcj_get_option( 'wcj_eu_vat_number_show_vat_field_for_eu_only', 'no' ),
+					'show_vat_field_for_eu_only'        => $show_eu_only,
 					'is_vat_field_required_for_eu_only' => wcj_get_option( 'wcj_eu_vat_number_field_required', 'no' ),
 					'add_progress_text'                 => wcj_get_option( 'wcj_eu_vat_number_add_progress_text', 'no' ),
 					'progress_text_validating'          => do_shortcode( wcj_get_option( 'wcj_eu_vat_number_progress_text_validating', __( 'Validating VAT. Please wait...', 'woocommerce-jetpack' ) ) ),
 					'progress_text_valid'               => do_shortcode( wcj_get_option( 'wcj_eu_vat_number_progress_text_valid', __( 'VAT is valid.', 'woocommerce-jetpack' ) ) ),
 					'progress_text_not_valid'           => do_shortcode( wcj_get_option( 'wcj_eu_vat_number_progress_text_not_valid', __( 'VAT is not valid.', 'woocommerce-jetpack' ) ) ),
-					'progress_text_validation_failed'   => do_shortcode( wcj_get_option( 'wcj_eu_vat_number_progress_text_validation_failed', __( 'Validation failed. Please try again.', 'woocommerce-jetpack' ) ) ),
+					'progress_text_validation_failed'   => do_shortcode( wcj_get_option( 'wcj_eu_vat_number_progress_text_validation_failed', __( "We couldn't verify this VAT number right now. You can order with VAT included, or try again in a few minutes.", 'woocommerce-jetpack' ) ) ),
 					'_wpnonce'                          => wp_create_nonce( 'wcj_eu_vat_number_to_check' ),
 				)
 			);
 		}
 
 		/**
+		 * Normalize configured skip countries list safely (avoiding Norway 'no' trap).
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @return array<int, string>
+		 */
+		public function get_skip_countries() {
+			$skip_country = wcj_get_option( 'wcj_eu_vat_number_advanced_skip_countries', '' );
+			if ( ! is_string( $skip_country ) || '' === trim( $skip_country ) ) {
+				return array();
+			}
+			return array_values( array_filter( array_map( 'strtoupper', array_map( 'trim', explode( ',', $skip_country ) ) ) ) );
+		}
+
+		/**
 		 * Wcj_validate_eu_vat_number.
 		 *
-		 * @version 7.1.6
+		 * @version 10.2.0
 		 * @param array $param defines the param.
 		 */
 		public function wcj_validate_eu_vat_number( $param ) {
@@ -549,36 +576,46 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 					'echo'                       => true,
 				)
 			);
-			$wpnonce                          = isset( $_REQUEST['_wpnonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['_wpnonce'] ), 'wcj_eu_vat_number_to_check' ) : false;
-			$eu_vat_number                    = isset( $param['wcj_eu_vat_number_to_check'] ) && '' !== $param['wcj_eu_vat_number_to_check'] && null !== $param['wcj_eu_vat_number_to_check'] ? sanitize_text_field( wp_unslash( $param['wcj_eu_vat_number_to_check'] ) ) : '';
-			$wcj_eu_country_to_check          = isset( $param['wcj_eu_country_to_check'] ) && '' !== $param['wcj_eu_country_to_check'] && null !== $param['wcj_eu_country_to_check'] ? sanitize_text_field( wp_unslash( $param['wcj_eu_country_to_check'] ) ) : '';
-			$wcj_eu_shipping_country_to_check = isset( $param['wcj_eu_shipping_country_to_check'] ) && '' !== $param['wcj_eu_shipping_country_to_check'] && null !== $param['wcj_eu_shipping_country_to_check'] ? sanitize_text_field( wp_unslash( $param['wcj_eu_shipping_country_to_check'] ) ) : '';
+			$wpnonce                          = isset( $_REQUEST['_wpnonce'] ) && is_scalar( $_REQUEST['_wpnonce'] ) ? wp_verify_nonce( sanitize_key( wp_unslash( $_REQUEST['_wpnonce'] ) ), 'wcj_eu_vat_number_to_check' ) : false;
+			$eu_vat_number                    = isset( $param['wcj_eu_vat_number_to_check'] ) && is_scalar( $param['wcj_eu_vat_number_to_check'] ) && '' !== (string) $param['wcj_eu_vat_number_to_check'] ? sanitize_text_field( wp_unslash( (string) $param['wcj_eu_vat_number_to_check'] ) ) : '';
+			$wcj_eu_country_to_check          = isset( $param['wcj_eu_country_to_check'] ) && is_scalar( $param['wcj_eu_country_to_check'] ) && '' !== (string) $param['wcj_eu_country_to_check'] ? strtoupper( sanitize_text_field( wp_unslash( (string) $param['wcj_eu_country_to_check'] ) ) ) : '';
+			$wcj_eu_shipping_country_to_check = isset( $param['wcj_eu_shipping_country_to_check'] ) && is_scalar( $param['wcj_eu_shipping_country_to_check'] ) && '' !== (string) $param['wcj_eu_shipping_country_to_check'] ? strtoupper( sanitize_text_field( wp_unslash( (string) $param['wcj_eu_shipping_country_to_check'] ) ) ) : '';
 
-			$eu_vat_number       = $wpnonce && empty( $eu_vat_number ) && isset( $_POST['wcj_eu_vat_number_to_check'] ) && '' !== $_POST['wcj_eu_vat_number_to_check'] && null !== $_POST['wcj_eu_vat_number_to_check'] ? sanitize_text_field( wp_unslash( $_POST['wcj_eu_vat_number_to_check'] ) ) : $eu_vat_number;
-			$eu_country          = $wpnonce && empty( $wcj_eu_country_to_check ) && isset( $_POST['wcj_eu_country_to_check'] ) && '' !== $_POST['wcj_eu_country_to_check'] && null !== $_POST['wcj_eu_country_to_check'] ? sanitize_text_field( wp_unslash( $_POST['wcj_eu_country_to_check'] ) ) : $wcj_eu_country_to_check;
-			$eu_shipping_country = $wpnonce && empty( $wcj_eu_shipping_country_to_check ) && isset( $_POST['wcj_eu_shipping_country_to_check'] ) && '' !== $_POST['wcj_eu_shipping_country_to_check'] && null !== $_POST['wcj_eu_shipping_country_to_check'] ? sanitize_text_field( wp_unslash( $_POST['wcj_eu_shipping_country_to_check'] ) ) : $wcj_eu_shipping_country_to_check;
+			if ( $param['echo'] && ! $wpnonce ) {
+				wp_send_json( array( 'result' => '3' ), 403 );
+			}
 
-			if ( ! empty( $eu_vat_number ) ) {
+			$eu_vat_number       = $wpnonce && empty( $eu_vat_number ) && isset( $_POST['wcj_eu_vat_number_to_check'] ) && is_scalar( $_POST['wcj_eu_vat_number_to_check'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['wcj_eu_vat_number_to_check'] ) ) : $eu_vat_number;
+			$eu_country          = $wpnonce && empty( $wcj_eu_country_to_check ) && isset( $_POST['wcj_eu_country_to_check'] ) && is_scalar( $_POST['wcj_eu_country_to_check'] ) ? strtoupper( sanitize_text_field( wp_unslash( (string) $_POST['wcj_eu_country_to_check'] ) ) ) : $wcj_eu_country_to_check;
+			$eu_shipping_country = $wpnonce && empty( $wcj_eu_shipping_country_to_check ) && isset( $_POST['wcj_eu_shipping_country_to_check'] ) && is_scalar( $_POST['wcj_eu_shipping_country_to_check'] ) ? strtoupper( sanitize_text_field( wp_unslash( (string) $_POST['wcj_eu_shipping_country_to_check'] ) ) ) : $wcj_eu_shipping_country_to_check;
 
-				if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_apply_country_code', 'no' ) ) {
+			$eu_vat_number          = strtoupper( preg_replace( '/\s+/', '', trim( $eu_vat_number ) ) );
+			$shipping_eu_vat_number = '';
+			$vies_unavailable       = false;
+
+			if ( '' !== $eu_vat_number ) {
+				if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_apply_country_code', 'no' ) ) ) {
 					if ( ctype_digit( substr( $eu_vat_number, 0, 2 ) ) ) {
 						$eu_vat_number_to_check         = $eu_vat_number;
 						$eu_vat_number_country_to_check = $eu_country;
 						$eu_vat_number                  = $eu_country . $eu_vat_number_to_check;
-						if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) {
+						if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) ) {
 							$shipping_eu_vat_number = $eu_shipping_country . $eu_vat_number_to_check;
 						}
 					} else {
 						$eu_vat_number_to_check         = substr( $eu_vat_number, 2 );
-						$eu_vat_number_country_to_check = $eu_country;
-						$eu_vat_number                  = $eu_country . $eu_vat_number_to_check;
-						if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) {
+						$eu_vat_number_country_to_check = '' !== $eu_country ? $eu_country : substr( $eu_vat_number, 0, 2 );
+						$eu_vat_number                  = $eu_vat_number_country_to_check . $eu_vat_number_to_check;
+						if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) ) {
 							$shipping_eu_vat_number = $eu_shipping_country . $eu_vat_number_to_check;
 						}
 					}
 				} else {
 					$eu_vat_number_to_check         = substr( $eu_vat_number, 2 );
 					$eu_vat_number_country_to_check = substr( $eu_vat_number, 0, 2 );
+					if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) && '' !== $eu_shipping_country ) {
+						$shipping_eu_vat_number = $eu_shipping_country . $eu_vat_number_to_check;
+					}
 				}
 
 				if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_check_ip_location_country', 'no' ) ) ) {
@@ -586,27 +623,37 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 					if ( empty( $location['country'] ) ) {
 						$location = wc_format_country_state_string( apply_filters( 'woocommerce_customer_default_location', wcj_get_option( 'woocommerce_default_country' ) ) );
 					}
-					$is_valid = ( $location['country'] === $eu_vat_number_country_to_check ) ?
-					wcj_validate_vat( $eu_vat_number_country_to_check, $eu_vat_number_to_check ) :
-					false;
+					$is_valid = ( strtoupper( (string) $location['country'] ) === strtoupper( $eu_vat_number_country_to_check ) )
+						? wcj_validate_vat( $eu_vat_number_country_to_check, $eu_vat_number_to_check )
+						: false;
 				} else {
 					$is_valid = wcj_validate_vat( $eu_vat_number_country_to_check, $eu_vat_number_to_check );
+				}
+				if ( null === $is_valid ) {
+					$vies_unavailable = true;
 				}
 			} else {
 				$is_valid = null;
 			}
+
 			wcj_session_set( 'wcj_is_eu_vat_number_valid', $is_valid );
-			wcj_session_set( 'wcj_eu_vat_number_to_check', $eu_vat_number );
-			if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) {
+			wcj_session_set( 'wcj_eu_vat_number_to_check', '' !== $eu_vat_number ? $eu_vat_number : null );
+			wcj_session_set( 'wcj_eu_vat_unverified', $vies_unavailable ? 'yes' : 'no' );
+			if ( 'yes' === apply_filters( 'booster_option', 'no', wcj_get_option( 'wcj_eu_vat_number_preserve_in_base_country_by_shipping_country', 'no' ) ) ) {
 				wcj_session_set( 'wcj_shipping_eu_vat_number_to_check', $shipping_eu_vat_number );
 			}
+
+			$this->maybe_exclude_vat();
+
 			$response = '3';
 			if ( false === $is_valid ) {
 				$response = '0';
 			} elseif ( true === $is_valid ) {
 				$response = '1';
-			} elseif ( null === $is_valid ) {
+			} elseif ( $vies_unavailable ) {
 				$response = '2';
+			} else {
+				$response = '3';
 			}
 			if ( $param['echo'] ) {
 				wp_send_json( array( 'result' => $response ) );
@@ -618,7 +665,7 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		/**
 		 * Need_to_exclude_vat.
 		 *
-		 * @version 7.1.6
+		 * @version 10.2.0
 		 * @since   4.6.0
 		 *
 		 * @return bool
@@ -626,17 +673,19 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		public function need_to_exclude_vat() {
 			$eu_vat_number          = wcj_session_get( 'wcj_eu_vat_number_to_check' );
 			$shipping_eu_vat_number = wcj_session_get( 'wcj_shipping_eu_vat_number_to_check' );
+			$is_store_api           = function_exists( 'wcj_is_store_api_request' ) && wcj_is_store_api_request();
 			if (
 			(
 				( function_exists( 'is_checkout' ) && is_checkout() ) ||
 				( function_exists( 'is_cart' ) && is_cart() ) ||
+				$is_store_api ||
 				defined( 'WOOCOMMERCE_CHECKOUT' ) || defined( 'WOOCOMMERCE_CART' ) || ( defined( 'DOING_AJAX' ) && DOING_AJAX )
 			) &&
 			! empty( WC()->customer ) &&
 			'yes' === wcj_get_option( 'wcj_eu_vat_number_validate', 'yes' ) &&
 			'yes' === wcj_get_option( 'wcj_eu_vat_number_disable_for_valid', 'yes' ) &&
 			(
-				( true === wcj_session_get( 'wcj_is_eu_vat_number_valid' ) && null !== ( $eu_vat_number ) ) ||
+				( true === wcj_session_get( 'wcj_is_eu_vat_number_valid' ) && null !== ( $eu_vat_number ) && '' !== (string) $eu_vat_number ) ||
 				( 'yes' === wcj_get_option( 'wcj_eu_vat_number_disable_for_valid_by_user_vat', 'no' ) && is_user_logged_in() && ! empty( $eu_vat_number = get_user_meta( get_current_user_id(), 'billing_eu_vat_number', true ) ) && '1' === $this->wcj_validate_eu_vat_number( // phpcs:ignore Squiz.PHP.DisallowMultipleAssignments.FoundInControlStructure, WordPress.CodeAnalysis.AssignmentInCondition.Found, Generic.CodeAnalysis.AssignmentInCondition.Found -- Capture the user VAT only inside this short-circuited branch; earlier assignment would change validation inputs.
 					array(
 						'wcj_eu_vat_number_to_check' => $eu_vat_number,
@@ -701,44 +750,121 @@ if ( ! class_exists( 'WCJ_EU_VAT_Number' ) ) :
 		/**
 		 * Checkout_validate_vat.
 		 *
-		 * @version 7.1.6
+		 * @version 10.2.0
 		 * @param  array $_posted defines the _posted.
 		 */
 		public function checkout_validate_vat( $_posted ) {
-			$skip_country = wcj_get_option( 'wcj_eu_vat_number_advanced_skip_countries', 'no' );
-			$skip_country = explode( ',', $skip_country );
+			$skip_country          = $this->get_skip_countries();
+			$billing_country       = isset( $_posted['billing_country'] ) && is_scalar( $_posted['billing_country'] ) ? strtoupper( trim( (string) $_posted['billing_country'] ) ) : '';
+			$shipping_country      = isset( $_posted['shipping_country'] ) && is_scalar( $_posted['shipping_country'] ) ? strtoupper( trim( (string) $_posted['shipping_country'] ) ) : $billing_country;
+			$billing_eu_vat_number = isset( $_posted['billing_eu_vat_number'] ) && is_scalar( $_posted['billing_eu_vat_number'] ) ? trim( (string) $_posted['billing_eu_vat_number'] ) : '';
+			$prev_exempt           = ( ! empty( WC()->customer ) && WC()->customer->get_is_vat_exempt() );
 
-			if ( ! in_array( $_posted['billing_country'], $skip_country, true ) ) {
-				if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_field_required', 'no' ) && '' === $_posted['billing_eu_vat_number'] ) {
-					if ( in_array( $_posted['billing_country'], wcj_get_european_union_countries(), true ) ) {
+			$clear_vat_exemption = static function () use ( $prev_exempt ) {
+				wcj_session_set( 'wcj_is_eu_vat_number_valid', null );
+				wcj_session_set( 'wcj_eu_vat_number_to_check', null );
+				wcj_session_set( 'wcj_eu_vat_unverified', 'no' );
+				if ( ! empty( WC()->customer ) ) {
+					WC()->customer->set_is_vat_exempt( false );
+				}
+				if ( $prev_exempt && function_exists( 'WC' ) && WC()->cart ) {
+					WC()->cart->calculate_totals();
+				}
+			};
+
+			if ( in_array( $billing_country, $skip_country, true ) ) {
+				if ( '' === $billing_eu_vat_number ) {
+					$clear_vat_exemption();
+				}
+				return;
+			}
+
+			$is_eu_country = in_array( $billing_country, wcj_get_european_union_countries(), true );
+			$is_required   = 'yes' === wcj_get_option( 'wcj_eu_vat_number_field_required', 'no' );
+
+			if ( '' === $billing_eu_vat_number ) {
+				$clear_vat_exemption();
+				if ( $is_required && $is_eu_country ) {
+					wc_add_notice(
+						__( '<strong>Billing EU VAT Number</strong> is a required field.', 'woocommerce-jetpack' ),
+						'error'
+					);
+				}
+				return;
+			}
+
+			if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_validate', 'yes' ) ) {
+				$result = $this->wcj_validate_eu_vat_number(
+					array(
+						'wcj_eu_vat_number_to_check'       => $billing_eu_vat_number,
+						'wcj_eu_country_to_check'          => $billing_country,
+						'wcj_eu_shipping_country_to_check' => $shipping_country,
+						'echo'                             => false,
+					)
+				);
+				if ( '1' === $result ) {
+					$should_exempt = $this->need_to_exclude_vat();
+					if ( ! empty( WC()->customer ) ) {
+						WC()->customer->set_is_vat_exempt( $should_exempt );
+					}
+					if ( $should_exempt !== $prev_exempt && function_exists( 'WC' ) && WC()->cart ) {
+						WC()->cart->calculate_totals();
+					}
+				} elseif ( '0' === $result ) {
+					if ( ! empty( WC()->customer ) ) {
+						WC()->customer->set_is_vat_exempt( false );
+					}
+					if ( $prev_exempt && function_exists( 'WC' ) && WC()->cart ) {
+						WC()->cart->calculate_totals();
+					}
+					if ( $is_eu_country ) {
 						wc_add_notice(
-							__( '<strong>Billing EU VAT Number</strong>is a required field.', 'woocommerce-jetpack' ),
+							get_option( 'wcj_eu_vat_number_not_valid_message', __( '<strong>EU VAT Number</strong> is not valid.', 'woocommerce-jetpack' ) ),
+							'error'
+						);
+					}
+				} elseif ( '2' === $result ) {
+					// VIES unavailable: revoke any stale exemption and recalculate tax before order creation.
+					if ( ! empty( WC()->customer ) ) {
+						WC()->customer->set_is_vat_exempt( false );
+					}
+					if ( $prev_exempt && function_exists( 'WC' ) && WC()->cart ) {
+						WC()->cart->calculate_totals();
+					}
+					if ( apply_filters( 'wcj_eu_vat_number_block_on_vies_outage', false, $billing_eu_vat_number, $billing_country ) ) {
+						wc_add_notice(
+							__( "We couldn't verify this VAT number right now. Please try again in a few minutes.", 'woocommerce-jetpack' ),
 							'error'
 						);
 					}
 				}
-				if ( 'yes' === wcj_get_option( 'wcj_eu_vat_number_validate', 'yes' ) ) {
-					if (
-					( 'yes' === wcj_get_option( 'wcj_eu_vat_number_field_required', 'no' ) && '' === $_posted['billing_eu_vat_number'] ) ||
-					(
-					'' !== $_posted['billing_eu_vat_number'] &&
-					'1' !== $this->wcj_validate_eu_vat_number(
-						array(
-							'wcj_eu_vat_number_to_check' => $_posted['billing_eu_vat_number'],
-							'wcj_eu_country_to_check'    => $_posted['billing_country'],
-							'echo'                       => false,
-						)
-					) )
-					) {
-						if ( in_array( $_posted['billing_country'], wcj_get_european_union_countries(), true ) ) {
-							wc_add_notice(
-								get_option( 'wcj_eu_vat_number_not_valid_message', __( '<strong>EU VAT Number</strong> is not valid.', 'woocommerce-jetpack' ) ),
-								'error'
-							);
-						}
-					}
-				}
 			}
+		}
+
+		/**
+		 * Record order meta and note when an order proceeds during a VIES outage.
+		 *
+		 * @version 10.2.0
+		 * @since   10.2.0
+		 * @param WC_Order $order WooCommerce order object.
+		 */
+		public function maybe_note_unverified_vat_on_order( $order ) {
+			if ( ! ( $order instanceof WC_Order ) ) {
+				return;
+			}
+			if ( 'yes' !== wcj_session_get( 'wcj_eu_vat_unverified', 'no' ) ) {
+				return;
+			}
+			if ( 'yes' === $order->get_meta( '_wcj_eu_vat_unverified', true ) ) {
+				return;
+			}
+			$order->update_meta_data( '_wcj_eu_vat_unverified', 'yes' );
+			$note = ( (float) $order->get_total_tax() > 0 )
+				? __( 'EU VAT number could not be verified with VIES at checkout (service unavailable); VAT was charged.', 'woocommerce-jetpack' )
+				: __( 'EU VAT number could not be verified with VIES at checkout (service unavailable); VAT exemption was not applied.', 'woocommerce-jetpack' );
+			$order->add_order_note( $note );
+			$order->save();
+			wcj_session_set( 'wcj_eu_vat_unverified', 'no' );
 		}
 
 		/**

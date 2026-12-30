@@ -112,11 +112,16 @@ if ( ! class_exists( 'WCJ_Product_Custom_Visibility' ) ) :
 		 * @since   3.2.4
 		 */
 		public function save_selection_in_session() {
-			$wpnonce = isset( $_REQUEST['wcj_product_custom_visibility_selector-nonce'] ) ? wp_verify_nonce( sanitize_key( $_REQUEST['wcj_product_custom_visibility_selector-nonce'] ), 'wcj_product_custom_visibility_selector' ) : false;
-
-			wcj_session_maybe_start();
-			if ( isset( $_REQUEST['wcj_product_custom_visibility_selector'] ) && $wpnonce ) {
-				wcj_session_set( 'wcj_selected_product_custom_visibility', sanitize_text_field( wp_unslash( $_REQUEST['wcj_product_custom_visibility_selector'] ) ) );
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Low-risk storefront visibility preference validated against configured allowlist (works on cached pages).
+			if ( isset( $_REQUEST['wcj_product_custom_visibility_selector'] ) ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				$selection = sanitize_text_field( wp_unslash( $_REQUEST['wcj_product_custom_visibility_selector'] ) );
+				$allowed   = $this->get_options_list();
+				if ( '' === $selection || ( is_array( $allowed ) && array_key_exists( $selection, $allowed ) ) ) {
+					wcj_session_set( 'wcj_selected_product_custom_visibility', $selection );
+				}
+			} elseif ( null !== wcj_session_get( 'wcj_selected_product_custom_visibility' ) ) {
+				wcj_send_nocache_for_dynamic_output();
 			}
 		}
 

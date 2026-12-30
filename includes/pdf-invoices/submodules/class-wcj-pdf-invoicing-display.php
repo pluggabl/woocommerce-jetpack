@@ -194,11 +194,24 @@ if ( ! class_exists( 'WCJ_PDF_Invoicing_Display' ) ) :
 		/**
 		 * Enqueue_scripts.
 		 *
-		 * @version 2.5.2
+		 * Uses stable plugin version and scopes to order/Booster admin screens.
+		 *
+		 * @version 10.2.0
 		 * @since   2.5.2
 		 */
 		public function enqueue_scripts() {
-			wp_enqueue_script( 'wcj-pdf-invoicing', wcj_plugin_url() . '/includes/js/wcj-pdf-invoicing.js', array(), time(), true );
+			$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+			if (
+				$screen &&
+				isset( $screen->id ) &&
+				false === strpos( (string) $screen->id, 'wcj' ) &&
+				false === strpos( (string) $screen->id, 'wc-orders' ) &&
+				'shop_order' !== $screen->id &&
+				'edit-shop_order' !== $screen->id
+			) {
+				return;
+			}
+			wp_enqueue_script( 'wcj-pdf-invoicing', wcj_plugin_url() . '/includes/js/wcj-pdf-invoicing.js', array(), w_c_j()->version, true );
 		}
 
 		/**

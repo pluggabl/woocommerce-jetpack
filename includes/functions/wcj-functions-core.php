@@ -85,23 +85,79 @@ if ( ! function_exists( 'wcj_is_plugin_activated' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wcj_clear_option_cache' ) ) {
+	/**
+	 * Invalidate request-level wcj_get_option() cache for a single option or all options.
+	 *
+	 * @since 10.2.0
+	 * @param string|null $option_name Optional option name to clear; null clears all.
+	 * @return void
+	 */
+	function wcj_clear_option_cache( $option_name = null ) {
+		if ( ! function_exists( 'w_c_j' ) ) {
+			return;
+		}
+		$core = w_c_j();
+		if ( ! is_object( $core ) || ! isset( $core->options ) || ! is_array( $core->options ) ) {
+			return;
+		}
+		if ( null === $option_name ) {
+			$core->options = array();
+			return;
+		}
+		$blog_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		unset( $core->options[ $option_name ], $core->options[ $blog_id . '|' . $option_name ] );
+	}
+}
+
 if ( ! function_exists( 'wcj_get_option' ) ) {
 	/**
 	 * Wcj_get_option.
 	 *
-	 * @version 5.3.3
+	 * Caches raw DB values per blog ID using array_key_exists() and a missing sentinel,
+	 * automatically invalidating on option updates/additions/deletions and blog switches.
+	 *
+	 * @version 10.2.0
 	 * @since   5.3.3
 	 *
 	 * @param string $option_name define option_name.
-	 * @param null   $default_val Get defult null value.
+	 * @param mixed  $default_val Default value when option is absent.
 	 *
-	 * @return  bool
+	 * @return mixed
 	 */
 	function wcj_get_option( $option_name, $default_val = null ) {
-		if ( ! isset( w_c_j()->options[ $option_name ] ) ) {
-			w_c_j()->options[ $option_name ] = get_option( $option_name, $default_val );
+		static $hooks_registered = false;
+		static $missing_sentinel = null;
+
+		if ( null === $missing_sentinel ) {
+			$missing_sentinel = new stdClass();
 		}
-		return apply_filters( $option_name, w_c_j()->options[ $option_name ] );
+		if ( ! $hooks_registered && function_exists( 'add_action' ) ) {
+			$hooks_registered = true;
+			add_action( 'updated_option', 'wcj_clear_option_cache', 10, 1 );
+			add_action( 'added_option', 'wcj_clear_option_cache', 10, 1 );
+			add_action( 'deleted_option', 'wcj_clear_option_cache', 10, 1 );
+			add_action(
+				'switch_blog',
+				static function () {
+					wcj_clear_option_cache( null );
+				}
+			);
+		}
+
+		$core      = w_c_j();
+		$blog_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		$cache_key = $blog_id . '|' . $option_name;
+
+		if ( ! is_array( $core->options ) ) {
+			$core->options = array();
+		}
+		if ( ! array_key_exists( $cache_key, $core->options ) ) {
+			$raw = get_option( $option_name, $missing_sentinel );
+			$core->options[ $cache_key ] = $raw;
+		}
+		$value = ( $core->options[ $cache_key ] === $missing_sentinel ) ? $default_val : $core->options[ $cache_key ];
+		return apply_filters( $option_name, $value );
 	}
 }
 

@@ -476,10 +476,11 @@ if ( ! class_exists( 'WCJ_Price_By_User_Role' ) ) :
 			}
 
 			// Per product.
+			$is_addon_conversion = ! empty( $GLOBALS['wcj_pa_converting_addon_price'] );
 			if ( 'yes' === wcj_get_option( 'wcj_price_by_user_role_per_product_enabled', 'yes' ) ) {
 				if ( 'yes' === get_post_meta( wcj_maybe_get_product_id_wpml( wcj_get_product_id_or_variation_parent_id( $_product ) ), '_wcj_price_by_user_role_per_product_settings_enabled', true ) ) {
 					$_product_id = wcj_maybe_get_product_id_wpml( wcj_get_product_id( $_product ) );
-					if ( 'yes' === get_post_meta( $_product_id, '_wcj_price_by_user_role_empty_price_' . $current_user_role, true ) ) {
+					if ( ! $is_addon_conversion && 'yes' === get_post_meta( $_product_id, '_wcj_price_by_user_role_empty_price_' . $current_user_role, true ) ) {
 						return '';
 					}
 					$regular_price_per_product = get_post_meta( $_product_id, '_wcj_price_by_user_role_regular_price_' . $current_user_role, true );
@@ -500,7 +501,7 @@ if ( ! class_exists( 'WCJ_Price_By_User_Role' ) ) :
 							}
 							return ( '' === $price ) ? $price : $price * $multiplier_per_product;
 						}
-					} elseif ( '' !== $regular_price_per_product ) {
+					} elseif ( ! $is_addon_conversion && '' !== $regular_price_per_product ) {
 						if ( in_array(
 							$_current_filter,
 							array(

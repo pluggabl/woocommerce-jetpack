@@ -142,6 +142,93 @@ if ( ! class_exists( 'WCJ_General' ) ) :
 					}
 				}
 			}
+
+			if ( is_admin() ) {
+				add_action( 'admin_notices', array( $this, 'maybe_render_php_session_migration_notice' ) );
+				add_action( 'admin_post_wcj_session_type_migration', array( $this, 'handle_php_session_migration_action' ) );
+			}
+		}
+
+		/**
+		 * Render a calm, dismissible one-click switch notice on Booster General Settings
+		 * when an upgraded store is still configured for legacy PHP sessions.
+		 *
+		 * @since 10.2.0
+		 * @return void
+		 */
+		public function maybe_render_php_session_migration_notice() {
+			// phpcs:ignore WordPress.WP.Capabilities.Unknown
+			if ( ! current_user_can( 'manage_woocommerce' ) ) {
+				return;
+			}
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Screen check only.
+			$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Screen check only.
+			$section = isset( $_GET['section'] ) ? sanitize_key( wp_unslash( $_GET['section'] ) ) : '';
+			$is_general_screen = ( 'wcj-general-settings' === $page ) || ( 'wcj-plugins' === $page && 'general' === $section );
+			if ( ! $is_general_screen ) {
+				return;
+			}
+			if ( 'yes' !== wcj_get_option( 'wcj_general_enabled', 'no' ) ) {
+				return;
+			}
+			if ( 'standard' !== wcj_get_option( 'wcj_general_advanced_session_type', 'wc' ) ) {
+				return;
+			}
+			if ( 'yes' === get_option( 'wcj_session_type_notice_dismissed', 'no' ) ) {
+				return;
+			}
+
+			$switch_url = wp_nonce_url(
+				add_query_arg(
+					array(
+						'action'   => 'wcj_session_type_migration',
+						'decision' => 'switch_wc',
+					),
+					admin_url( 'admin-post.php' )
+				),
+				'wcj_session_type_migration'
+			);
+			$keep_url   = wp_nonce_url(
+				add_query_arg(
+					array(
+						'action'   => 'wcj_session_type_migration',
+						'decision' => 'keep_standard',
+					),
+					admin_url( 'admin-post.php' )
+				),
+				'wcj_session_type_migration'
+			);
+
+			echo '<div class="notice notice-info inline"><p>';
+			echo esc_html__( 'Your store uses PHP sessions. WooCommerce sessions work better with page caching. Switching resets shoppers\' current currency and country choices.', 'woocommerce-jetpack' );
+			echo ' <a class="button button-primary button-small" href="' . esc_url( $switch_url ) . '">' . esc_html__( 'Switch now', 'woocommerce-jetpack' ) . '</a>';
+			echo ' <a class="button button-secondary button-small" href="' . esc_url( $keep_url ) . '">' . esc_html__( 'Keep PHP sessions', 'woocommerce-jetpack' ) . '</a>';
+			echo '</p></div>';
+		}
+
+		/**
+		 * Handle one-click switch to WooCommerce sessions or permanent dismissal.
+		 *
+		 * @since 10.2.0
+		 * @return void
+		 */
+		public function handle_php_session_migration_action() {
+			// phpcs:ignore WordPress.WP.Capabilities.Unknown
+			if ( ! current_user_can( 'manage_woocommerce' ) ) {
+				wp_die( esc_html__( 'Permission denied.', 'woocommerce-jetpack' ), '', array( 'response' => 403 ) );
+			}
+			check_admin_referer( 'wcj_session_type_migration' );
+			$decision = isset( $_GET['decision'] ) ? sanitize_key( wp_unslash( $_GET['decision'] ) ) : '';
+			if ( 'switch_wc' === $decision ) {
+				update_option( 'wcj_general_advanced_session_type', 'wc' );
+				update_option( 'wcj_session_type_notice_dismissed', 'yes', false );
+			} elseif ( 'keep_standard' === $decision ) {
+				update_option( 'wcj_session_type_notice_dismissed', 'yes', false );
+			}
+			$redirect = wp_get_referer() ? wp_get_referer() : admin_url( 'admin.php?page=wcj-general-settings' );
+			wp_safe_redirect( $redirect );
+			exit;
 		}
 
 		/**
